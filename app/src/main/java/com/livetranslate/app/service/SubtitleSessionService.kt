@@ -149,6 +149,7 @@ class SubtitleSessionService : Service() {
         resumePending = false
         SessionBus.setStatus(SessionBus.Status.Starting, AppStrings.get(R.string.status_starting))
         SessionBus.clearExport()
+        SessionBus.setPreview(input = "", output = "")
         accumulatedInput.clear()
         accumulatedOutput.clear()
         fullInput.clear()
@@ -513,20 +514,34 @@ class SubtitleSessionService : Service() {
     }
 
     private fun publishCaptionUpdate(inputChanged: Boolean, outputChanged: Boolean) {
-        val inDisplay = TranscriptLineBreaker.format(accumulatedInput.toString())
-        val outDisplay = TranscriptLineBreaker.format(accumulatedOutput.toString())
+        val inRaw = accumulatedInput.toString()
+        val outRaw = accumulatedOutput.toString()
+        val inDisplay = TranscriptLineBreaker.format(inRaw)
+        val outDisplay = TranscriptLineBreaker.format(outRaw)
         if (sameLanguageMode.enabled) {
             val line = inDisplay.ifBlank { outDisplay }
             overlay?.updateTranscripts(input = "", output = line)
-            publishPreview(input = "", output = line)
+            val previewLine = SessionBus.formatPreview(
+                inRaw.ifBlank { outRaw },
+                SessionBus.OUTPUT_PREVIEW_MAX_CHARS,
+            )
+            publishPreview(input = "", output = previewLine)
         } else {
             overlay?.updateTranscripts(
                 input = if (inputChanged) inDisplay else null,
                 output = if (outputChanged) outDisplay else null,
             )
             publishPreview(
-                input = if (inputChanged) inDisplay else null,
-                output = if (outputChanged) outDisplay else null,
+                input = if (inputChanged) {
+                    SessionBus.formatPreview(inRaw, SessionBus.INPUT_PREVIEW_MAX_CHARS)
+                } else {
+                    null
+                },
+                output = if (outputChanged) {
+                    SessionBus.formatPreview(outRaw, SessionBus.OUTPUT_PREVIEW_MAX_CHARS)
+                } else {
+                    null
+                },
             )
         }
     }
@@ -649,7 +664,12 @@ class SubtitleSessionService : Service() {
             else -> rawOut
         }
         if (inFull.isNotBlank() || outFull.isNotBlank()) {
-            SessionBus.markSessionFinished(inFull, outFull, message)
+            SessionBus.markSessionFinished(
+                inputFull = inFull,
+                outputFull = outFull,
+                message = message,
+                sameLanguage = sameLanguageMode.enabled,
+            )
         }
         if (error) {
             SessionBus.setStatus(SessionBus.Status.Error, message)

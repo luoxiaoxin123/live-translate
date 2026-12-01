@@ -24,6 +24,8 @@
     <string name="subtitle_target">目标语言</string>
     <string name="subtitle_target_hint">源语言由接口自动检测。若原声已是目标语言，将只显示一行字幕。</string>
     <string name="subtitle_preview">最近预览</string>
+    <string name="preview_source_label">原文</string>
+    <string name="preview_translation_label">译文</string>
     <string name="subtitle_pick_target">选择目标语言</string>
     <string name="subtitle_selected">已选</string>
     <string name="subtitle_audio_source">声音来源</string>

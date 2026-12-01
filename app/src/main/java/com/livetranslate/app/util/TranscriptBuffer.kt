@@ -68,6 +68,37 @@ object TranscriptBuffer {
     )
 
     /**
+     * Returns the most recent tail of a transcript (up to [maxChars]), starting on a
+     * clean sentence boundary when possible (or a clause/word boundary prefixed with
+     * an ellipsis) so previews always show coherent latest captions.
+     */
+    fun tailPreview(text: String, maxChars: Int): String {
+        val cleaned = collapseCjkInteriorSpaces(text).trim()
+        if (cleaned.isEmpty() || maxChars <= 0 || cleaned.length <= maxChars) return cleaned
+        var startCut = cleaned.length - maxChars
+        if (startCut < cleaned.length && cleaned[startCut].isLowSurrogate()) startCut++
+        val minRemaining = minOf(48, maxChars / 3)
+        val sentenceCut = alignCutToSentenceBoundary(cleaned, startCut)
+        if (sentenceCut > startCut && cleaned.length - sentenceCut >= minRemaining) {
+            return cleaned.substring(sentenceCut).trim()
+        }
+        val wordLimit = minOf(startCut + 36, cleaned.length - minRemaining)
+        var cut = startCut
+        var i = startCut
+        while (i < wordLimit) {
+            val ch = cleaned[i]
+            if (ch == ' ' || ch == '，' || ch == ',' || ch == '、' || ch == '；' || ch == ';') {
+                cut = i + 1
+                while (cut < cleaned.length && cleaned[cut] == ' ') cut++
+                break
+            }
+            i++
+        }
+        val snippet = cleaned.substring(cut).trim()
+        return if (snippet.isNotEmpty()) "…$snippet" else cleaned.substring(startCut).trim()
+    }
+
+    /**
      * Drops spaces that landed between two CJK letters (ours or the model's).
      * Leaves "hello world" and "用 hello" alone.
      */

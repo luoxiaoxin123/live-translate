@@ -113,4 +113,23 @@ class TranscriptBufferTest {
         val kept = buf.toString()
         assertFalse(kept.isNotEmpty() && kept[0].isHighSurrogate() && kept.length > 1 && !kept[1].isLowSurrogate())
     }
+
+    @Test
+    fun tailPreviewAlignsToSentenceBoundaryAndKeepsLatestText() {
+        val text = "第一句旧内容会很长很长。第二句仍然偏旧需要跳过。第三句开始应该完整保留下来。最后一句最新内容绝对不能丢。"
+        // 52 chars total; maxChars=34 puts startCut=18 inside sentence 2, so it advances cleanly to sentence 3.
+        val preview = TranscriptBuffer.tailPreview(text, maxChars = 34)
+        assertTrue("expected clean sentence start, got: $preview", preview.startsWith("第三句"))
+        assertTrue("expected latest ending preserved, got: $preview", preview.endsWith("绝对不能丢。"))
+        assertTrue("expected preview length <= maxChars, got: ${preview.length}", preview.length <= 34)
+    }
+
+    @Test
+    fun tailPreviewAvoidsSplittingWordsWhenUnpunctuated() {
+        val text = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi"
+        val preview = TranscriptBuffer.tailPreview(text, maxChars = 32)
+        assertTrue("expected ellipsis prefix for mid-sentence clip, got: $preview", preview.startsWith("…"))
+        assertTrue("expected latest ending preserved, got: $preview", preview.endsWith("omicron pi"))
+        assertFalse("must not split a word at boundary, got: $preview", preview.startsWith("…a "))
+    }
 }

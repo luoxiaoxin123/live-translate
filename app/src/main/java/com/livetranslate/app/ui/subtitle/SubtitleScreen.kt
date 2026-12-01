@@ -3,6 +3,7 @@ package com.livetranslate.app.ui.subtitle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -210,6 +211,7 @@ fun SubtitleScreen(
         }
 
         if (session.outputPreview.isNotBlank() || session.inputPreview.isNotBlank()) {
+            val hasBoth = session.inputPreview.isNotBlank() && session.outputPreview.isNotBlank()
             SmallTitle(
                 text = stringResource(R.string.subtitle_preview),
                 modifier = Modifier.padding(horizontal = 24.dp),
@@ -217,25 +219,49 @@ fun SubtitleScreen(
             SectionCard {
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (session.inputPreview.isNotBlank()) {
-                        Text(
-                            text = session.inputPreview,
-                            fontSize = 13.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (hasBoth) {
+                                Text(
+                                    text = stringResource(R.string.preview_source_label),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
+                            Text(
+                                text = session.inputPreview,
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+                    if (hasBoth) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(0.5.dp)
+                                .background(MiuixTheme.colorScheme.dividerLine),
                         )
                     }
                     if (session.outputPreview.isNotBlank()) {
-                        Text(
-                            text = session.outputPreview,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (hasBoth) {
+                                Text(
+                                    text = stringResource(R.string.preview_translation_label),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Booth.Accent,
+                                )
+                            }
+                            Text(
+                                text = session.outputPreview,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
                     }
                 }
             }

@@ -24,6 +24,8 @@
     <string name="subtitle_target">Target language</string>
     <string name="subtitle_target_hint">Source language is auto-detected. If the audio is already in the target language, captions collapse to a single line.</string>
     <string name="subtitle_preview">Recent preview</string>
+    <string name="preview_source_label">Source</string>
+    <string name="preview_translation_label">Translation</string>
     <string name="subtitle_pick_target">Select target language</string>
     <string name="subtitle_selected">Selected</string>
     <string name="subtitle_audio_source">Audio source</string>

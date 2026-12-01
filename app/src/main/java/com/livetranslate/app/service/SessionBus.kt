@@ -1,5 +1,7 @@
 package com.livetranslate.app.service
 
+import com.livetranslate.app.util.TranscriptBuffer
+import com.livetranslate.app.util.TranscriptLineBreaker
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -55,17 +57,36 @@ object SessionBus {
         )
     }
 
-    fun markSessionFinished(inputFull: String, outputFull: String, message: String) {
+    fun markSessionFinished(
+        inputFull: String,
+        outputFull: String,
+        message: String,
+        sameLanguage: Boolean = false,
+    ) {
+        val inClean = inputFull.trim()
+        val outClean = outputFull.trim()
+        val showSeparateSource =
+            !sameLanguage && inClean.isNotEmpty() && outClean.isNotEmpty() && inClean != outClean
+        val inputSnippet = if (showSeparateSource) formatPreview(inputFull, INPUT_PREVIEW_MAX_CHARS) else ""
+        val outputSnippet = formatPreview(outputFull.ifBlank { inputFull }, OUTPUT_PREVIEW_MAX_CHARS)
         _state.value = _state.value.copy(
             status = Status.Stopped,
             message = message,
-            inputPreview = outputFull.ifBlank { inputFull }.takeLast(200),
-            outputPreview = outputFull.takeLast(400),
+            inputPreview = inputSnippet,
+            outputPreview = outputSnippet,
             lastInputFull = inputFull,
             lastOutputFull = outputFull,
-            canExport = inputFull.isNotBlank() || outputFull.isNotBlank(),
+            canExport = inClean.isNotEmpty() || outClean.isNotEmpty(),
         )
     }
+
+    fun formatPreview(raw: String, maxChars: Int): String {
+        val tail = TranscriptBuffer.tailPreview(raw, maxChars)
+        return if (tail.isNotEmpty()) TranscriptLineBreaker.format(tail) else ""
+    }
+
+    const val INPUT_PREVIEW_MAX_CHARS = 200
+    const val OUTPUT_PREVIEW_MAX_CHARS = 240
 
     fun clearExport() {
         _state.value = _state.value.copy(canExport = false)
