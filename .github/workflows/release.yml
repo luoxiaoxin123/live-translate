@@ -1,4 +1,4 @@
-# Publish a GitHub Release + APK when you push a version tag, e.g.:
+# Publish a GitHub Release + Android APK + HarmonyOS HAP when you push a version tag, e.g.:
 #   git tag v0.1.0 && git push origin v0.1.0
 # Or create a Release on the GitHub website with tag v0.1.0
 name: Release
@@ -12,10 +12,13 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build and publish APK
+  build-android:
+    name: Build Android release APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      version_name: ${{ steps.ver.outputs.version_name }}
 
     steps:
       - name: Checkout
@@ -90,10 +93,11 @@ jobs:
       - name: Locate APK
         id: apk
         run: |
+          mkdir -p release-dist
           APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           echo "path=${APK}" >> "$GITHUB_OUTPUT"
           ls -lh "$APK"
-          cp "$APK" "LiveTranslate-${{ steps.ver.outputs.version_name }}.apk"
+          cp "$APK" "release-dist/LiveTranslate-${{ steps.ver.outputs.version_name }}.apk"
 
       # Print the signing certificate so every release shows its identity in
       # the run log; compare against the SHA-256 documented in the README.
@@ -101,13 +105,164 @@ jobs:
         run: |
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "${{ steps.apk.outputs.path }}"
 
+      - name: Upload Android release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: release-dist/*.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  build-harmony:
+    name: Build HarmonyOS release HAP
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Parse version from tag
+        id: ver
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION_NAME="${TAG#v}"
+          VERSION_CODE=$((1000000 + GITHUB_RUN_NUMBER))
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Using HarmonyOS versionName=${VERSION_NAME} versionCode=${VERSION_CODE}"
+
+      - name: Stamp HarmonyOS version into app.json5
+        run: |
+          jq --arg vname "${{ steps.ver.outputs.version_name }}" \
+             --argjson vcode "${{ steps.ver.outputs.version_code }}" \
+             '.app.versionName = $vname | .app.versionCode = $vcode' \
+             harmony/AppScope/app.json5 > harmony/AppScope/app.json5.tmp
+          mv harmony/AppScope/app.json5.tmp harmony/AppScope/app.json5
+          cat harmony/AppScope/app.json5
+
+      - name: Install Linux runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup HarmonyOS Command Line Tools (API 26)
+        uses: ErBWs/setup-ohos@v2
+        with:
+          version: "26.0.0.821"
+          cache: true
+
+      - name: Export DEVECO_SDK_HOME
+        run: |
+          echo "DEVECO_SDK_HOME=$HOS_SDK_HOME" >> "$GITHUB_ENV"
+          hvigorw -v
+
+      - name: Install HarmonyOS dependencies
+        working-directory: harmony
+        run: ohpm install --all
+
+      - name: Build release HAP
+        working-directory: harmony
+        run: |
+          hvigorw clean assembleHap \
+            --mode module \
+            -p product=default \
+            -p buildMode=release \
+            --no-daemon \
+            --stacktrace
+
+      # Optional HarmonyOS signing. When the HARMONY_SIGNING_* secrets are configured,
+      # the release HAP is signed with hap-sign-tool.jar; otherwise the unsigned HAP is
+      # published directly for users who self-sign HAPs before sideloading on real devices.
+      - name: Package or sign release HAP
+        env:
+          HARMONY_SIGNING_P12: ${{ secrets.HARMONY_SIGNING_P12 }}
+          HARMONY_SIGNING_CERT: ${{ secrets.HARMONY_SIGNING_CERT }}
+          HARMONY_SIGNING_PROFILE: ${{ secrets.HARMONY_SIGNING_PROFILE }}
+          HARMONY_KEYSTORE_PASSWORD: ${{ secrets.HARMONY_KEYSTORE_PASSWORD }}
+          HARMONY_KEY_ALIAS: ${{ secrets.HARMONY_KEY_ALIAS }}
+          HARMONY_KEY_PASSWORD: ${{ secrets.HARMONY_KEY_PASSWORD }}
+        run: |
+          mkdir -p release-dist
+          UNSIGNED_HAP=$(find harmony/entry/build/default/outputs -name "*-unsigned.hap" | head -n 1)
+          if [ -z "$UNSIGNED_HAP" ]; then
+            echo "::error::Could not find built HAP under harmony/entry/build/default/outputs"
+            exit 1
+          fi
+
+          if [ -n "$HARMONY_SIGNING_P12" ] && [ -n "$HARMONY_SIGNING_CERT" ] && [ -n "$HARMONY_SIGNING_PROFILE" ] && [ -n "$HARMONY_KEYSTORE_PASSWORD" ] && [ -n "$HARMONY_KEY_ALIAS" ] && [ -n "$HARMONY_KEY_PASSWORD" ]; then
+            printf '%s' "$HARMONY_SIGNING_P12" | base64 -d > "$RUNNER_TEMP/harmony.p12"
+            printf '%s' "$HARMONY_SIGNING_CERT" | base64 -d > "$RUNNER_TEMP/harmony.cer"
+            printf '%s' "$HARMONY_SIGNING_PROFILE" | base64 -d > "$RUNNER_TEMP/harmony.p7b"
+            OUT_HAP="release-dist/LiveTranslate-${{ steps.ver.outputs.version_name }}-harmony.hap"
+            java -jar "$HOS_SDK_HOME/default/openharmony/toolchains/lib/hap-sign-tool.jar" sign-app \
+              -mode localSign \
+              -keyAlias "$HARMONY_KEY_ALIAS" \
+              -keyPwd "$HARMONY_KEY_PASSWORD" \
+              -appCertFile "$RUNNER_TEMP/harmony.cer" \
+              -profileFile "$RUNNER_TEMP/harmony.p7b" \
+              -keystoreFile "$RUNNER_TEMP/harmony.p12" \
+              -keystorePwd "$HARMONY_KEYSTORE_PASSWORD" \
+              -signAlg SHA256withECDSA \
+              -inFile "$UNSIGNED_HAP" \
+              -outFile "$OUT_HAP" \
+              -signCode "1"
+            java -jar "$HOS_SDK_HOME/default/openharmony/toolchains/lib/hap-sign-tool.jar" verify-app \
+              -inFile "$OUT_HAP" \
+              -outCertChain "$RUNNER_TEMP/verified-chain.cer" \
+              -outProfile "$RUNNER_TEMP/verified-profile.p7b"
+            echo "Signed HarmonyOS release HAP: $OUT_HAP"
+          else
+            OUT_HAP="release-dist/LiveTranslate-${{ steps.ver.outputs.version_name }}-harmony-unsigned.hap"
+            cp "$UNSIGNED_HAP" "$OUT_HAP"
+            echo "::notice::HARMONY_SIGNING_* secrets not configured; publishing unsigned HAP for self-signing: $OUT_HAP"
+          fi
+          ls -lh release-dist/
+
+      - name: Upload HarmonyOS release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-harmony
+          path: release-dist/*.hap
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-android, build-harmony]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android
+          path: release-assets
+
+      - name: Download HarmonyOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-harmony
+          path: release-assets
+
+      - name: List release assets
+        run: ls -lh release-assets/
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          name: Live Translate ${{ steps.ver.outputs.version_name }}
+          tag_name: ${{ needs.build-android.outputs.tag }}
+          name: Live Translate ${{ needs.build-android.outputs.version_name }}
           generate_release_notes: true
           files: |
-            LiveTranslate-${{ steps.ver.outputs.version_name }}.apk
+            release-assets/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

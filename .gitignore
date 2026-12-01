@@ -39,3 +39,18 @@ miuix/
 # Logs
 *.log
 nul
+
+# HarmonyOS / Hvigor
+harmony/.hvigor/
+harmony/.preview/
+harmony/oh_modules/
+harmony/*/oh_modules/
+harmony/local.properties
+*.hap
+*.app
+*.hsp
+*.har
+*.p12
+*.cer
+*.csr
+*.p7b

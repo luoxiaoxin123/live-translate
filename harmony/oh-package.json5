@@ -1,0 +1,6 @@
+{
+  "modelVersion": "6.0.0",
+  "description": "Live Translate for HarmonyOS 7 (API 26) — real-time floating subtitles powered by Gemini Live Translate.",
+  "dependencies": {},
+  "devDependencies": {}
+}

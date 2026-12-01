@@ -1,5 +1,5 @@
-# Debug APK: every branch push, every PR, or Actions → CI → Run workflow.
-# After a run finishes, download LiveTranslate-debug.apk from Artifacts.
+# Debug APK & HarmonyOS Debug HAP: every branch push, every PR, or Actions → CI → Run workflow.
+# After a run finishes, download LiveTranslate-debug.apk / LiveTranslate-harmony-debug.hap from Artifacts.
 name: CI
 
 on:
@@ -22,8 +22,8 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Assemble debug
+  build-android:
+    name: Assemble Android debug
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -106,7 +106,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "## Debug APK"
+            echo "## Android Debug APK"
             echo
             echo "- Branch: \`${{ github.ref_name }}\`"
             echo "- Commit: \`${{ github.sha }}\`"
@@ -115,4 +115,114 @@ jobs:
             echo "Open this run → **Artifacts** → **LiveTranslate-debug** to download \`LiveTranslate-debug.apk\`."
             echo
             echo "To run again: Actions → **CI** → **Run workflow** → pick this branch."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-harmony:
+    name: Assemble HarmonyOS debug
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup HarmonyOS Command Line Tools (API 26)
+        uses: ErBWs/setup-ohos@v2
+        with:
+          version: "26.0.0.821"
+          cache: true
+
+      - name: Export DEVECO_SDK_HOME
+        run: |
+          echo "DEVECO_SDK_HOME=$HOS_SDK_HOME" >> "$GITHUB_ENV"
+          hvigorw -v
+
+      - name: Install HarmonyOS dependencies
+        working-directory: harmony
+        run: ohpm install --all
+
+      - name: Build debug HAP
+        working-directory: harmony
+        run: |
+          hvigorw clean assembleHap \
+            --mode module \
+            -p product=default \
+            -p buildMode=debug \
+            --no-daemon \
+            --stacktrace
+
+      - name: Prepare HarmonyOS artifact
+        id: hap
+        env:
+          HARMONY_SIGNING_P12: ${{ secrets.HARMONY_SIGNING_P12 }}
+          HARMONY_SIGNING_CERT: ${{ secrets.HARMONY_SIGNING_CERT }}
+          HARMONY_SIGNING_PROFILE: ${{ secrets.HARMONY_SIGNING_PROFILE }}
+          HARMONY_KEYSTORE_PASSWORD: ${{ secrets.HARMONY_KEYSTORE_PASSWORD }}
+          HARMONY_KEY_ALIAS: ${{ secrets.HARMONY_KEY_ALIAS }}
+          HARMONY_KEY_PASSWORD: ${{ secrets.HARMONY_KEY_PASSWORD }}
+        run: |
+          mkdir -p dist
+          UNSIGNED_HAP=$(find harmony/entry/build/default/outputs -name "*-unsigned.hap" | head -n 1)
+          if [ -z "$UNSIGNED_HAP" ]; then
+            echo "::error::Could not find built HAP under harmony/entry/build/default/outputs"
+            exit 1
+          fi
+
+          if [ -n "$HARMONY_SIGNING_P12" ] && [ -n "$HARMONY_SIGNING_CERT" ] && [ -n "$HARMONY_SIGNING_PROFILE" ] && [ -n "$HARMONY_KEYSTORE_PASSWORD" ] && [ -n "$HARMONY_KEY_ALIAS" ] && [ -n "$HARMONY_KEY_PASSWORD" ]; then
+            printf '%s' "$HARMONY_SIGNING_P12" | base64 -d > "$RUNNER_TEMP/harmony.p12"
+            printf '%s' "$HARMONY_SIGNING_CERT" | base64 -d > "$RUNNER_TEMP/harmony.cer"
+            printf '%s' "$HARMONY_SIGNING_PROFILE" | base64 -d > "$RUNNER_TEMP/harmony.p7b"
+            java -jar "$HOS_SDK_HOME/default/openharmony/toolchains/lib/hap-sign-tool.jar" sign-app \
+              -mode localSign \
+              -keyAlias "$HARMONY_KEY_ALIAS" \
+              -keyPwd "$HARMONY_KEY_PASSWORD" \
+              -appCertFile "$RUNNER_TEMP/harmony.cer" \
+              -profileFile "$RUNNER_TEMP/harmony.p7b" \
+              -keystoreFile "$RUNNER_TEMP/harmony.p12" \
+              -keystorePwd "$HARMONY_KEYSTORE_PASSWORD" \
+              -signAlg SHA256withECDSA \
+              -inFile "$UNSIGNED_HAP" \
+              -outFile dist/LiveTranslate-harmony-debug.hap \
+              -signCode "1"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            cp "$UNSIGNED_HAP" dist/LiveTranslate-harmony-debug.hap
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+          ls -lh dist/LiveTranslate-harmony-debug.hap
+
+      - name: Upload debug HAP
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiveTranslate-harmony-debug
+          path: dist/LiveTranslate-harmony-debug.hap
+          if-no-files-found: error
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "## HarmonyOS 7 (API 26) Debug HAP"
+            echo
+            echo "- Branch: \`${{ github.ref_name }}\`"
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Trigger: \`${{ github.event_name }}\`"
+            echo "- Signed: \`${{ steps.hap.outputs.signed || 'false' }}\`"
+            echo
+            echo "Open this run → **Artifacts** → **LiveTranslate-harmony-debug** to download \`LiveTranslate-harmony-debug.hap\`."
+            if [ "${{ steps.hap.outputs.signed }}" != "true" ]; then
+              echo
+              echo "> Note: Unsigned HAP (self-sign before installing on a real HarmonyOS device)."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
