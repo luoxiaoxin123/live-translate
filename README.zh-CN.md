@@ -6,11 +6,13 @@
 
 [English](README.md)
 
-想在电脑上使用？欢迎体验[实时翻译 Windows 版](https://github.com/luoxiaoxin123/live-translate-windows)。
+想在 Windows 电脑上使用？欢迎体验[实时翻译 Windows 版](https://github.com/luoxiaoxin123/live-translate-windows)。
 
-基于 [Google Gemini Live Translate](https://ai.google.dev/gemini-api/docs/live-api/live-translate)（模型 `gemini-3.5-live-translate-preview`）的 **Android 实时字幕**应用。
+基于 [Google Gemini Live Translate](https://ai.google.dev/gemini-api/docs/live-api/live-translate)（模型 `gemini-3.5-live-translate-preview`）的 **Android & HarmonyOS 7（API 26）实时字幕**应用。
 
 App 可捕获**其它应用正在播放的声音**、**麦克风**或两者混合，推到 Live Translate 接口，并在屏幕上显示**可拖动的半透明悬浮字幕**。可选打开**译音**，与原片声音并行播放。停止后还可把本次原文/译文导出为 Markdown。
+
+**HarmonyOS 7** 版本（位于 `harmony/` 目录）基于 **ArkUI** 原生开发，适配**手机、平板与二合一 / 电脑设备**，并接入 HarmonyOS 7 **沉浸光感**（`ImmersiveMaterial`）材质特性。
 
 ---
 
@@ -18,18 +20,19 @@ App 可捕获**其它应用正在播放的声音**、**麦克风**或两者混�
 
 | 模块 | 说明 |
 |------|------|
+| **多端支持** | **Android 10+**（Jetpack Compose + MIUIX）与 **HarmonyOS 7 / API 26**（原生 ArkUI + `HdsTabs` + 沉浸光感，响应式适配 `phone` / `tablet` / `2in1`） |
 | **字幕页** | 目标语言（会记住；源语言由接口自动检测）、声音来源、启动/停止、状态与预览 |
-| **声音来源** | 媒体音 / 麦克风 / 媒体+麦克风（会记住；纯麦克风不弹录屏） |
-| **悬浮字幕** | 盖在其它 App 上；顶部控制条（拖动 + 锁定 + 关闭）显示 5 秒后自动收起，点按字幕可再次唤出；锁定后支持点击穿透，再点闭合的锁图标即可解锁；右下角小弧线缩放框体（不改字号） |
+| **声音来源** | 媒体音 / 麦克风 / 媒体+麦克风（会记住；纯麦克风不弹内录授权） |
+| **悬浮字幕** | 盖在其它 App 上（Android 使用 `WindowManager`；鸿蒙使用 `WindowType.TYPE_FLOAT` 并支持 HarmonyOS 7 **沉浸光感**玻璃底）；顶部控制条（拖动 + 锁定 + 关闭）显示 5 秒后自动收起，点按字幕可再次唤出；锁定后支持点击穿透，再点闭合的锁图标即可解锁；右下角小弧线缩放框体（不改字号） |
 | **显示模式** | 仅译文，或双语（原文 + 译文，中间横线分隔）。若原声已是目标语言，悬浮窗自动收成一行 |
-| **自动滚动** | 原文区 / 译文区各自滚动；**只有换行时才滚一行**，避免字跟着抖。展示时会按句号等句末标点后处理换行，并设最小字数门槛，避免碎句连跳 |
-| **音频采集** | 媒体：`MediaProjection` + `AudioPlaybackCapture`；麦克风：`AudioRecord` → 16 kHz PCM |
+| **自动滚动** | 原文区 / 译文区各自滚动；Android **只有换行时才滚一行**避免抖动，鸿蒙平滑跟随最新行。展示时会按句末标点后处理换行，并设最小字数门槛，避免碎句连跳 |
+| **音频采集** | Android：`MediaProjection` + `AudioPlaybackCapture` / `AudioRecord` → 16 kHz PCM<br>HarmonyOS：`AudioCapturer`（`SOURCE_TYPE_PLAYBACK_CAPTURE` + `requestPlaybackCaptureStart` / `SOURCE_TYPE_MIC`）→ 16 kHz PCM |
 | **Live API** | WebSocket + `translationConfig`，对齐官方 Live Translate 文档。启用滑动窗口上下文压缩 + 会话续接自动重连，长会话可跨过服务端约 10 分钟的连接上限 |
 | **译音** | 默认关闭；与原声并行、不暂停视频；音量最高可到 **200%**（数字增益） |
 | **多 API Key** | 最多 10 个；固定使用一个 Key，报错（如失效、额度用完）后自动切换到下一个；连接测试会测完每一个 |
-| **导出** | 停止后导出本次翻译为 Markdown 到系统下载目录 |
-| **设置** | 端点 / Key / 模型、连接测试、字号与背景透明度、权限、关于 |
-| **语言** | 跟随系统：手机是中文 → App 中文；非中文 → App 英文 |
+| **导出** | 停止后导出本次翻译为 Markdown（Android 保存到系统下载目录；鸿蒙通过系统 `DocumentViewPicker` 选择保存位置） |
+| **设置** | 端点 / Key / 模型、连接测试、字号与背景透明度、鸿蒙沉浸光感开关、权限、关于与版本更新检查 |
+| **语言** | 跟随系统：设备为中文 → App 中文；非中文 → App 英文 |
 
 ---
 
@@ -37,14 +40,21 @@ App 可捕获**其它应用正在播放的声音**、**麦克风**或两者混�
 
 ### 使用 App
 
-- Android **10 及以上**（API 29，系统内录需要）
+- **Android：** Android **10 及以上**（API 29，系统内录需要）
+- **HarmonyOS：** HarmonyOS **7**（API **26**，支持手机 / 平板 / 二合一与电脑设备）
 - [Google AI Studio](https://aistudio.google.com/) 的 API Key
 
 ### 从源码编译
 
+**Android：**
 - JDK **17+**（推荐 21）
-- 工程要求的 Android SDK（compileSdk **37** 等）
+- 工程要求的 Android SDK（`compileSdk` **37** 等）
 - Android Studio 或命令行 Gradle
+
+**HarmonyOS：**
+- JDK **21**
+- HarmonyOS SDK / Command Line Tools **26.0.0**（API **26**）
+- DevEco Studio 或命令行 `hvigorw` + `ohpm`
 
 ---
 
@@ -52,9 +62,12 @@ App 可捕获**其它应用正在播放的声音**、**麦克风**或两者混�
 
 ### 1. 安装
 
-- 有正式包时从 [GitHub Releases](../../releases) 安装
-- **v0.4.2 及更早**的版本每次构建签名都不同，无法覆盖安装：先卸载旧版，再安装一次新版；之后的每个新版本都能直接覆盖安装
-- 本地编译 debug 包后安装（见下方 [构建](#构建)）
+- 有正式包时从 [GitHub Releases](../../releases) 下载安装：
+  - **Android：** `LiveTranslate-<版本号>.apk`
+  - **HarmonyOS：** `LiveTranslate-<版本号>-harmony.hap`（若 CI 未配置鸿蒙签名密钥，则发布 `LiveTranslate-<版本号>-harmony-unsigned.hap`）
+- **Android 覆盖安装提示：** **v0.4.2 及更早**的版本每次构建签名都不同，无法覆盖安装；先卸载旧版再安装一次新版，之后的每个新版本都能直接覆盖安装
+- **HarmonyOS 签名提示：** 未签名的 `.hap` 需先自签（通过 DevEco Studio 或 `hap-sign-tool`）才能安装到真机；若仓库已配置 `HARMONY_SIGNING_*` / `HARMONY_KEY_*` secrets，GitHub Actions 会自动签名并验签
+- 也可在 GitHub Actions 的 Artifacts 中下载 debug 构建（`LiveTranslate-debug.apk` / `LiveTranslate-harmony-debug.hap`），或本地编译安装（见下方 [构建](#构建)）
 
 ### 2. 配置 API
 
@@ -73,24 +86,26 @@ App 可捕获**其它应用正在播放的声音**、**麦克风**或两者混�
 3. 选择 **声音来源**（媒体音 / 麦克风 / 两者）  
 4. 点 **启动字幕**  
 5. 按提示授权：
-   - **显示在其他应用上层**（悬浮窗）
-   - 选了媒体音时：**录屏 / 投屏**（系统内录音频）
+   - **悬浮窗 / 显示在其他应用上层**
+   - 选了媒体音时：**录屏 / 系统音频内录**授权  
    - 选了麦克风时：**麦克风** 权限  
 6. 播放外文媒体或对着麦说话，悬浮窗中会出现译文  
 
-停止后若有内容，可在字幕页 **导出本次翻译为 Markdown**（保存到下载目录，文件名类似 `7月15日-14:30-翻译结果.md`）。
+停止后若有内容，可在字幕页 **导出本次翻译为 Markdown**（Android 保存到下载目录，文件名类似 `7月15日-14:30-翻译结果.md`；鸿蒙调用系统文件选择器保存）。
 
 ### 4. 悬浮窗小技巧
 
 - 拖顶部 **细横条** 移动位置  
 - 点 `×` 左侧的 **小锁图标** 锁定悬浮窗并开启点击穿透；再点闭合的小锁即可解锁  
 - 拖右下角 **把手** 改宽高（字号不变）  
-- 设置里可调：字号、黑底透明度、双语开关、重置外观  
+- 设置里可调：字号、黑底透明度、双语开关、HarmonyOS 7 **沉浸光感**开关、重置外观  
 - 可选打开 **播放译音**，音量可拉过 100% 以便压过原片外文声  
 
 ---
 
 ## 构建
+
+### Android
 
 ```bash
 # Windows Git Bash 示例：指定 JDK
@@ -112,31 +127,60 @@ app/build/outputs/apk/debug/app-debug.apk
 
 > 若工程路径含中文等非 ASCII 字符，项目已设置 `android.overridePathCheck=true`。
 
+### HarmonyOS
+
+```bash
+# 确保 DEVECO_SDK_HOME 指向 HarmonyOS SDK（API 26），且 hvigorw / ohpm 已加入 PATH
+cd harmony
+ohpm install --all
+hvigorw clean assembleHap --mode module -p product=default -p buildMode=debug --no-daemon
+```
+
+产物路径：
+
+```text
+harmony/entry/build/default/outputs/default/entry-default-unsigned.hap
+```
+
+也可在 DevEco Studio 中直接打开 **`harmony/`** 目录 → Sync → 配置真机自动签名后 Run。
+
 ---
 
 ## 项目结构
 
 ```text
-app/src/main/java/com/livetranslate/app/
+app/src/main/java/com/livetranslate/app/       # Android（Kotlin + Jetpack Compose + MIUIX）
   ui/           # 字幕页、设置页、主题（MIUIX）
   service/      # 前台会话服务
   overlay/      # 悬浮字幕窗
   audio/        # 媒体内录 / 麦克风 / 混音 + 译音播放
   live/         # Live Translate WebSocket 客户端
   data/         # DataStore 设置 + 多 API Key 存储
-  util/         # 会话 Markdown 导出等
+  update/       # GitHub Release 更新检查
+  util/         # 字幕缓冲、会话 Markdown 导出等
+
+harmony/entry/src/main/ets/                    # HarmonyOS 7（ArkTS + 原生 ArkUI）
+  pages/        # 主入口（HdsTabs）、悬浮字幕页与解锁图标页
+  views/        # 字幕页与设置页（响应式布局 + 沉浸光感）
+  service/      # 会话管理与后台长时任务保活
+  overlay/      # 全局悬浮窗（TYPE_FLOAT）控制与共享状态
+  audio/        # 系统音频内录、麦克风、重采样、混音与译音播放
+  live/         # Live Translate WebSocket 客户端与重连音频缓冲
+  data/         # Preferences 设置 + AssetStoreKit 多 API Key 存储
+  update/       # GitHub Release 更新检查
+  util/         # 字幕缓冲、断行、Markdown 导出与多语言文案
 ```
 
-本地若存在 `miuix/` 目录，仅作参考，**默认不参与构建**（已加入 `.gitignore`）。App 通过 **Maven Central** 依赖 MIUIX。
+本地若存在 `miuix/` 目录，仅作参考，**默认不参与构建**（已加入 `.gitignore`）。Android 端通过 **Maven Central** 依赖 MIUIX。
 
 ---
 
 ## 隐私
 
-- API Key 仅保存在本机（可用时走 `EncryptedSharedPreferences`）  
+- API Key 仅保存在本机（Android 可用时走 `EncryptedSharedPreferences`；HarmonyOS 可用时走 `AssetStoreKit`，不可用时回退到私有 `Preferences`）  
 - 音频只发往**你配置的端点**（默认 Google AI Studio Live API）  
 - 本项目**没有**自建后端收集密钥或音频  
-- 请勿提交 `local.properties`、密钥或签名文件  
+- 请勿提交 `local.properties`、密钥或签名文件（`.keystore`、`.jks`、`.p12`、`.cer`、`.p7b`）  
 
 ---
 
@@ -151,7 +195,7 @@ app/src/main/java/com/livetranslate/app/
 
 ## 第三方
 
-见 [NOTICE](NOTICE)。主要 UI 依赖：[MIUIX](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）。
+见 [NOTICE](NOTICE)。Android 端主要 UI 依赖：[MIUIX](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）；HarmonyOS 端使用原生 ArkUI 与 `UIDesignKit`。
 
 Live Translate 官方文档：  
 https://ai.google.dev/gemini-api/docs/live-api/live-translate
