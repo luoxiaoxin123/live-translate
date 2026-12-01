@@ -10,10 +10,12 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.hardware.input.InputManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -37,9 +39,14 @@ import kotlin.math.roundToInt
 
 /**
  * Floating subtitle window using classic Views (reliable with WindowManager).
- * - top control strip (grabber + close button): shown for 5s on start, then
- *   collapses away (its space is freed too); tap anywhere on the captions —
- *   a real tap, not a scroll — to pop it back out; auto-hides after 5s idle
+ * - top control strip (grabber + lock button + close button): shown for 5s on
+ *   start, then collapses away (its space is freed too); tap anywhere on the
+ *   captions — a real tap, not a scroll — to pop it back out; auto-hides after
+ *   5s idle
+ * - lock toggle makes the caption window click-through (FLAG_NOT_TOUCHABLE,
+ *   plus window alpha within Android 12+'s maximumObscuringOpacityForTouch)
+ *   while keeping only a small touchable closed-lock window at the exact same
+ *   spot so the user can unlock with one tap
  * - corner arc handle to resize box only (font size unchanged)
  * - clamps size/position on orientation change so the handle never goes off-screen
  * - bilingual: source + divider + translation, each with independent auto-scroll
@@ -64,9 +71,28 @@ class SubtitleOverlayController(
     private var inputSection: LinearLayout? = null
     private var container: LinearLayout? = null
     private var grabberRow: FrameLayout? = null
+    private var lockButton: LockIconView? = null
     private var closeButton: View? = null
+    private var resizeHandle: View? = null
 
-    /** Top control strip (grabber + close): reveal on tap, auto-hide when idle. */
+    /**
+     * When locked, the main overlay window becomes click-through and a tiny
+     * touchable window sits directly over the lock icon's slot so tapping the
+     * closed padlock unlocks the overlay again.
+     */
+    private var isLocked = false
+    private var lockedWindowAlpha = 1f
+    private var unlockWindowView: FrameLayout? = null
+    private var unlockWindowParams: WindowManager.LayoutParams? = null
+    private var lockPadHPx = 0
+    private var lockPadVPx = 0
+    private var lockButtonWidthPx = 0
+    private var closeButtonWidthPx = 0
+    private var headerButtonGapPx = 0
+    private var unlockWindowWidthPx = 0
+    private var unlockWindowHeightPx = 0
+
+    /** Top control strip (grabber + lock + close): reveal on tap, auto-hide when idle. */
     private val controlsHandler = Handler(Looper.getMainLooper())
     private var controlsShown = false
     private var grabberRowHeightPx = 0
@@ -74,8 +100,8 @@ class SubtitleOverlayController(
 
     /**
      * Set when a touch began on an interactive child (grabber / resize handle /
-     * close). A quick press-release there must not toggle the strip away — the
-     * user was probably starting a drag.
+     * lock / close). A quick press-release there must not toggle the strip away
+     * — the user was probably starting a drag or pressing a button.
      */
     private var suppressNextToggle = false
 
@@ -129,15 +155,8 @@ class SubtitleOverlayController(
         val params = WindowManager.LayoutParams(
             widthPx,
             heightPx,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
-            },
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            overlayWindowType(),
+            BASE_WINDOW_FLAGS,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -196,9 +215,13 @@ class SubtitleOverlayController(
         unregisterCallbacks()
         controlsHandler.removeCallbacksAndMessages(null)
         controlsShown = false
+        isLocked = false
+        lockedWindowAlpha = 1f
+        rowAnimator?.removeAllListeners()
         rowAnimator?.cancel()
         rowAnimator = null
         grabberRow?.animate()?.cancel()
+        removeUnlockWindow()
         val view = rootView ?: return
         runCatching { windowManager.removeView(view) }
         rootView = null
@@ -211,7 +234,9 @@ class SubtitleOverlayController(
         inputSection = null
         container = null
         grabberRow = null
+        lockButton = null
         closeButton = null
+        resizeHandle = null
         sameLanguageMode = false
         inputText = ""
         outputText = ""
@@ -220,10 +245,240 @@ class SubtitleOverlayController(
     }
 
     /**
+     * Toggle locked (click-through) mode.
+     *
+     * When locked, the main subtitle window gets FLAG_NOT_TOUCHABLE (and
+     * Android 12+-safe window alpha <= maximumObscuringOpacityForTouch) so
+     * taps pass straight through to the app underneath. A separate small
+     * touchable window sits directly over the lock icon's slot with a closed
+     * padlock so one tap unlocks again.
+     */
+    private fun setLocked(locked: Boolean) {
+        if (isLocked == locked) return
+        val root = rootView ?: return
+        val params = layoutParams ?: return
+
+        if (locked) {
+            val bounds = computeCurrentUnlockBounds(useMeasuredAnchor = true) ?: return
+            val density = context.resources.displayMetrics.density
+            val icon = LockIconView(context).apply {
+                this.locked = true
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                )
+            }
+            val unlockView = FrameLayout(context).apply {
+                contentDescription = context.getString(R.string.overlay_unlock)
+                isClickable = true
+                isFocusable = false
+                background = GradientDrawable().apply {
+                    cornerRadius = 8 * density
+                    setColor(
+                        Color.argb(
+                            (unlockBadgeBackdropAlpha(settings.backgroundAlpha) * 255).roundToInt(),
+                            0,
+                            0,
+                            0,
+                        ),
+                    )
+                }
+                addView(icon)
+                setOnClickListener { setLocked(false) }
+            }
+            @SuppressLint("RtlHardcoded")
+            val unlockParams = WindowManager.LayoutParams(
+                bounds.width,
+                bounds.height,
+                overlayWindowType(),
+                BASE_WINDOW_FLAGS,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                // Physical LEFT/TOP matches getLocationOnScreen() on both LTR and RTL.
+                gravity = Gravity.TOP or Gravity.LEFT
+                x = bounds.x
+                y = bounds.y
+            }
+
+            // Add the touchable unlock window first; if WindowManager rejects it
+            // we must never leave the main overlay stuck untouchable.
+            val added = runCatching { windowManager.addView(unlockView, unlockParams) }
+                .onFailure { Log.e(TAG, "addView(unlockWindow) failed", it) }
+                .isSuccess
+            if (!added) return
+
+            isLocked = true
+            unlockWindowView = unlockView
+            unlockWindowParams = unlockParams
+            lockedWindowAlpha = maxTouchPassthroughAlpha()
+
+            controlsHandler.removeCallbacks(hideControlsRunnable)
+            controlsHandler.removeCallbacks(dimUnlockRunnable)
+            controlsShown = false
+            grabberRow?.let { row ->
+                cancelRowAnimations(row)
+                // Keep the strip height reserved while invisible so the closed lock
+                // stays in-place without overlapping the first line of captions.
+                row.isEnabled = false
+                row.visibility = View.INVISIBLE
+                row.alpha = 1f
+                (row.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                    lp.height = grabberRowHeightPx
+                    row.layoutParams = lp
+                }
+            }
+            lockButton?.locked = true
+            resizeHandle?.visibility = View.GONE
+
+            params.flags = effectiveWindowFlags(params.flags, locked = true)
+            params.alpha = lockedWindowAlpha
+            val updated = runCatching { windowManager.updateViewLayout(root, params) }
+                .onFailure { Log.e(TAG, "lock updateViewLayout failed", it) }
+                .isSuccess
+            if (!updated) {
+                setLocked(false)
+                return
+            }
+            applySettingsToViews()
+            controlsHandler.postDelayed(dimUnlockRunnable, LOCK_IDLE_DIM_DELAY_MS)
+            // Re-sync after the snapped grabberRow lays out (e.g. if tapped mid-animation).
+            root.post { if (isLocked) syncUnlockWindowLayout(useMeasuredAnchor = true) }
+        } else {
+            isLocked = false
+            lockedWindowAlpha = 1f
+            controlsHandler.removeCallbacks(dimUnlockRunnable)
+            removeUnlockWindow()
+
+            params.flags = effectiveWindowFlags(params.flags, locked = false)
+            params.alpha = 1f
+            runCatching { windowManager.updateViewLayout(root, params) }
+                .onFailure { Log.e(TAG, "unlock updateViewLayout failed", it) }
+            applySettingsToViews()
+
+            lockButton?.apply {
+                this.locked = false
+                contentDescription = context.getString(R.string.overlay_lock)
+            }
+            resizeHandle?.visibility = View.VISIBLE
+            grabberRow?.let { row ->
+                cancelRowAnimations(row)
+                row.isEnabled = true
+                row.visibility = View.VISIBLE
+                row.alpha = 1f
+                (row.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                    lp.height = grabberRowHeightPx
+                    row.layoutParams = lp
+                }
+            }
+            controlsShown = true
+            scheduleControlsHide()
+        }
+    }
+
+    private val dimUnlockRunnable = Runnable {
+        if (!isLocked) return@Runnable
+        unlockWindowView?.animate()?.alpha(LOCK_IDLE_ALPHA)?.setDuration(240)?.start()
+    }
+
+    private fun removeUnlockWindow() {
+        val view = unlockWindowView ?: return
+        view.animate().cancel()
+        runCatching { windowManager.removeView(view) }
+            .onFailure { Log.e(TAG, "removeView(unlockWindow) failed", it) }
+        unlockWindowView = null
+        unlockWindowParams = null
+    }
+
+    private fun updateUnlockBackdrop() {
+        val bg = unlockWindowView?.background as? GradientDrawable ?: return
+        val alpha = (unlockBadgeBackdropAlpha(settings.backgroundAlpha) * 255).roundToInt()
+        bg.setColor(Color.argb(alpha, 0, 0, 0))
+    }
+
+    private fun syncUnlockWindowLayout(useMeasuredAnchor: Boolean) {
+        if (!isLocked) return
+        val unlockView = unlockWindowView ?: return
+        val unlockParams = unlockWindowParams ?: return
+        val bounds = computeCurrentUnlockBounds(useMeasuredAnchor) ?: return
+        if (unlockParams.x == bounds.x &&
+            unlockParams.y == bounds.y &&
+            unlockParams.width == bounds.width &&
+            unlockParams.height == bounds.height
+        ) {
+            return
+        }
+        unlockParams.x = bounds.x
+        unlockParams.y = bounds.y
+        unlockParams.width = bounds.width
+        unlockParams.height = bounds.height
+        runCatching { windowManager.updateViewLayout(unlockView, unlockParams) }
+            .onFailure { Log.e(TAG, "syncUnlockWindowLayout failed", it) }
+    }
+
+    private fun computeCurrentUnlockBounds(useMeasuredAnchor: Boolean): UnlockWindowBounds? {
+        val params = layoutParams ?: return null
+        val root = rootView ?: return null
+        val (screenW, screenH, _) = screenMetrics()
+        val isRtl = root.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val anchor = if (useMeasuredAnchor && root.isAttachedToWindow && root.width > 0) {
+            val rootLoc = IntArray(2)
+            root.getLocationOnScreen(rootLoc)
+            val anchorLeft = if (isRtl) {
+                rootLoc[0] + lockPadHPx + closeButtonWidthPx + headerButtonGapPx
+            } else {
+                rootLoc[0] + root.width - lockPadHPx - closeButtonWidthPx - headerButtonGapPx - lockButtonWidthPx
+            }
+            intArrayOf(anchorLeft, rootLoc[1] + lockPadVPx, lockButtonWidthPx, grabberRowHeightPx)
+        } else {
+            computeFallbackLockAnchor(
+                overlayX = params.x,
+                overlayY = params.y,
+                overlayWidth = params.width,
+                screenWidth = screenW,
+                padH = lockPadHPx,
+                padV = lockPadVPx,
+                closeWidth = closeButtonWidthPx,
+                buttonGap = headerButtonGapPx,
+                lockWidth = lockButtonWidthPx,
+                rowHeight = grabberRowHeightPx,
+                isRtl = isRtl,
+            )
+        }
+        return computeUnlockWindowBounds(
+            anchorLeft = anchor[0],
+            anchorTop = anchor[1],
+            anchorWidth = anchor[2],
+            anchorHeight = anchor[3],
+            unlockWidth = unlockWindowWidthPx,
+            unlockHeight = unlockWindowHeightPx,
+            screenWidth = screenW,
+            screenHeight = screenH,
+        )
+    }
+
+    private fun overlayWindowType(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    } else {
+        @Suppress("DEPRECATION")
+        WindowManager.LayoutParams.TYPE_PHONE
+    }
+
+    private fun maxTouchPassthroughAlpha(): Float {
+        val maxOpacity = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val inputManager = context.getSystemService(Context.INPUT_SERVICE) as? InputManager
+            inputManager?.maximumObscuringOpacityForTouch ?: DEFAULT_MAX_OBSCURING_OPACITY
+        } else {
+            1f
+        }
+        return lockedWindowAlpha(Build.VERSION.SDK_INT, maxOpacity)
+    }
+
+    /**
      * A tap on the window toggles the strip: pop it out when hidden, tuck it
      * away immediately when shown (no need to wait out the 5s timer).
      */
     private fun onOverlayTapped() {
+        if (isLocked) return
         if (suppressNextToggle) {
             suppressNextToggle = false
             return
@@ -241,7 +496,7 @@ class SubtitleOverlayController(
      * its space is added back to the caption area — then auto-hide after 5s idle.
      */
     private fun revealControlsTemporarily() {
-        if (rootView == null) return
+        if (rootView == null || isLocked) return
         if (!controlsShown) {
             controlsShown = true
             val row = grabberRow ?: return
@@ -270,6 +525,7 @@ class SubtitleOverlayController(
 
     /** Keep the strip visible while the user is actively dragging it. */
     private fun holdControlsVisible() {
+        if (isLocked) return
         controlsHandler.removeCallbacks(hideControlsRunnable)
         if (!controlsShown) {
             controlsShown = true
@@ -291,6 +547,7 @@ class SubtitleOverlayController(
     }
 
     private fun cancelRowAnimations(row: View) {
+        rowAnimator?.removeAllListeners()
         rowAnimator?.cancel()
         rowAnimator = null
         row.animate().cancel()
@@ -299,6 +556,7 @@ class SubtitleOverlayController(
     private val hideControlsRunnable = Runnable { hideControlsNow() }
 
     private fun hideControlsNow() {
+        if (isLocked) return
         val row = grabberRow ?: return
         controlsShown = false
         cancelRowAnimations(row)
@@ -313,7 +571,7 @@ class SubtitleOverlayController(
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
-                    if (!controlsShown) {
+                    if (!controlsShown && !isLocked) {
                         // GONE frees the strip's space for the captions. Disabled
                         // so the hidden strip never swallows caption drags.
                         row.isEnabled = false
@@ -359,6 +617,12 @@ class SubtitleOverlayController(
             )
             runCatching { windowManager.updateViewLayout(view, params) }
                 .onFailure { Log.e(TAG, "updateViewLayout failed", it) }
+            if (isLocked) {
+                // Move immediately from updated params, then re-snap to measured screen
+                // coordinates once WindowManager applies insets (e.g. after rotation).
+                syncUnlockWindowLayout(useMeasuredAnchor = false)
+                view.post { syncUnlockWindowLayout(useMeasuredAnchor = true) }
+            }
             if (persist || screenChanged) {
                 persistGeometry()
             }
@@ -414,7 +678,11 @@ class SubtitleOverlayController(
         // Root detects taps anywhere in the window (including areas the caption
         // ScrollViews consume) so the control strip toggles with a tap, while
         // scrolls/drags still pass through untouched.
-        val root = TapDetectLayout(context) { onOverlayTapped() }
+        val root = TapDetectLayout(
+            context = context,
+            onTouchDown = { suppressNextToggle = false },
+            onSingleTap = { onOverlayTapped() },
+        )
 
         val bg = GradientDrawable().apply {
             cornerRadius = 12 * density
@@ -423,10 +691,25 @@ class SubtitleOverlayController(
         root.background = bg
         val padH = (10 * density).roundToInt()
         val padV = (6 * density).roundToInt()
+        lockPadHPx = padH
+        lockPadVPx = padV
         root.setPadding(padH, padV, padH, padH)
         // The resize handle tucks into the padding to hug the corner; without
         // this it would be clipped away (clipToPadding defaults to true).
         root.clipToPadding = false
+        // Re-align the floating unlock window if system bars / cutouts shift
+        // this window (e.g. entering or exiting fullscreen video while locked).
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            if (isLocked) {
+                v.post { syncUnlockWindowLayout(useMeasuredAnchor = true) }
+            }
+            v.onApplyWindowInsets(insets)
+        }
+        root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (isLocked) {
+                v.post { syncUnlockWindowLayout(useMeasuredAnchor = true) }
+            }
+        }
 
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -437,10 +720,19 @@ class SubtitleOverlayController(
         }
         container = column
 
-        // Thin grabber row: drag anywhere on the row to move; close button at the
-        // far right. The whole strip reveals on tap and auto-hides when idle.
+        // Thin grabber row: drag anywhere on the row to move; lock button just
+        // to the left of the close button at the far right. The whole strip
+        // reveals on tap and auto-hides when idle.
         val rowHeight = (22 * density).roundToInt()
+        val closeWidth = (26 * density).roundToInt()
+        val lockWidth = (26 * density).roundToInt()
+        val buttonGap = (2 * density).roundToInt()
         grabberRowHeightPx = rowHeight
+        closeButtonWidthPx = closeWidth
+        lockButtonWidthPx = lockWidth
+        headerButtonGapPx = buttonGap
+        unlockWindowWidthPx = (32 * density).roundToInt()
+        unlockWindowHeightPx = (26 * density).roundToInt()
         val grabberRow = FrameLayout(context).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -459,9 +751,27 @@ class SubtitleOverlayController(
         }
         grabberRow.addView(grabberBar)
 
+        val lock = LockIconView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                lockWidth,
+                rowHeight,
+                Gravity.END or Gravity.CENTER_VERTICAL,
+            ).apply {
+                marginEnd = closeWidth + buttonGap
+            }
+            locked = false
+            contentDescription = context.getString(R.string.overlay_lock)
+            setOnClickListener {
+                suppressNextToggle = true
+                setLocked(true)
+            }
+        }
+        lockButton = lock
+        grabberRow.addView(lock)
+
         val close = TextView(context).apply {
             layoutParams = FrameLayout.LayoutParams(
-                (26 * density).roundToInt(),
+                closeWidth,
                 rowHeight,
                 Gravity.END or Gravity.CENTER_VERTICAL,
             )
@@ -589,6 +899,7 @@ class SubtitleOverlayController(
             }
         }
         handle.setOnTouchListener(ResizeTouchListener())
+        resizeHandle = handle
         root.addView(handle)
 
         applyLayoutMode()
@@ -600,9 +911,14 @@ class SubtitleOverlayController(
      * the dispatch level (instead of click listeners) means taps still register
      * on areas consumed by the caption ScrollViews, while scrolls and drags —
      * anything moving past the touch slop — never trigger the reveal.
+     *
+     * Children run before [onSingleTap] on ACTION_UP so clicks on interactive
+     * header buttons (lock / close) can suppress the strip toggle for the same
+     * gesture.
      */
     private class TapDetectLayout(
         context: Context,
+        private val onTouchDown: () -> Unit,
         private val onSingleTap: () -> Unit,
     ) : FrameLayout(context) {
         private var downX = 0f
@@ -611,26 +927,112 @@ class SubtitleOverlayController(
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = ev.x
-                    downY = ev.y
-                    downAt = SystemClock.uptimeMillis()
-                }
-                MotionEvent.ACTION_UP -> {
-                    val dx = ev.x - downX
-                    val dy = ev.y - downY
-                    val quick = SystemClock.uptimeMillis() - downAt <= TAP_TIMEOUT_MS
-                    if (quick && dx * dx + dy * dy <= slop * slop) {
-                        onSingleTap()
-                    }
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                downX = ev.x
+                downY = ev.y
+                downAt = SystemClock.uptimeMillis()
+                onTouchDown()
+            }
+            val handled = super.dispatchTouchEvent(ev)
+            if (ev.actionMasked == MotionEvent.ACTION_UP && isAttachedToWindow) {
+                val dx = ev.x - downX
+                val dy = ev.y - downY
+                val quick = SystemClock.uptimeMillis() - downAt <= TAP_TIMEOUT_MS
+                if (quick && dx * dx + dy * dy <= slop * slop) {
+                    onSingleTap()
                 }
             }
-            return super.dispatchTouchEvent(ev)
+            return handled
         }
 
         companion object {
             private const val TAP_TIMEOUT_MS = 400L
+        }
+    }
+
+    /**
+     * Minimal padlock icon matching the header's monochrome visual weight:
+     * - unlocked: open shackle lifted away on the right, hollow body
+     * - locked: closed symmetric shackle seated in the body, lightly filled body
+     */
+    private class LockIconView(context: Context) : View(context) {
+        private val density = context.resources.displayMetrics.density
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = 1.45f * density
+        }
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val bodyRect = RectF()
+        private val shackleRect = RectF()
+        private val shacklePath = Path()
+
+        var locked: Boolean = false
+            set(value) {
+                if (field == value) return
+                field = value
+                invalidate()
+            }
+
+        override fun onDraw(canvas: Canvas) {
+            val scale = (14f * density) / 24f
+            val ox = width / 2f - 12f * scale
+            val oy = height / 2f - 12f * scale
+
+            val strokeAlpha = if (locked) 235 else 190
+            strokePaint.color = Color.argb(strokeAlpha, 255, 255, 255)
+
+            // Padlock body (24x24 grid: x in [4, 20], y in [11, 21])
+            bodyRect.set(
+                ox + 4f * scale,
+                oy + 11f * scale,
+                ox + 20f * scale,
+                oy + 21f * scale,
+            )
+            val corner = 2.4f * scale
+            if (locked) {
+                fillPaint.color = Color.argb(65, 255, 255, 255)
+                canvas.drawRoundRect(bodyRect, corner, corner, fillPaint)
+            }
+            canvas.drawRoundRect(bodyRect, corner, corner, strokePaint)
+
+            // Small keyhole dot centered in the body
+            fillPaint.color = Color.argb(strokeAlpha, 255, 255, 255)
+            val keyholeRadius = (if (locked) 1.3f else 1.15f) * scale
+            canvas.drawCircle(ox + 12f * scale, oy + 16f * scale, keyholeRadius, fillPaint)
+
+            // Shackle arch: closed meets body on both sides; open stops clear on the right.
+            shacklePath.reset()
+            if (locked) {
+                val archCy = 7.5f
+                val r = 4.5f
+                shackleRect.set(
+                    ox + (12f - r) * scale,
+                    oy + (archCy - r) * scale,
+                    ox + (12f + r) * scale,
+                    oy + (archCy + r) * scale,
+                )
+                shacklePath.moveTo(ox + (12f - r) * scale, oy + 11f * scale)
+                shacklePath.lineTo(ox + (12f - r) * scale, oy + archCy * scale)
+                shacklePath.arcTo(shackleRect, 180f, 180f, false)
+                shacklePath.lineTo(ox + (12f + r) * scale, oy + 11f * scale)
+            } else {
+                val archCy = 7.0f
+                val r = 4.5f
+                shackleRect.set(
+                    ox + (12f - r) * scale,
+                    oy + (archCy - r) * scale,
+                    ox + (12f + r) * scale,
+                    oy + (archCy + r) * scale,
+                )
+                shacklePath.moveTo(ox + (12f - r) * scale, oy + 11f * scale)
+                shacklePath.lineTo(ox + (12f - r) * scale, oy + archCy * scale)
+                shacklePath.arcTo(shackleRect, 180f, 155f, false)
+            }
+            canvas.drawPath(shacklePath, strokePaint)
         }
     }
 
@@ -682,8 +1084,11 @@ class SubtitleOverlayController(
     }
 
     private fun applySettingsToViews() {
-        val alpha = (settings.backgroundAlpha * 255).toInt().coerceIn(0, 242)
-        (rootView?.background as? GradientDrawable)?.setColor(Color.argb(alpha, 0, 0, 0))
+        val effectiveWindowAlpha = if (isLocked) lockedWindowAlpha else 1f
+        val bgAlpha = compensatedBackgroundAlpha(settings.backgroundAlpha, effectiveWindowAlpha)
+        val alphaByte = (bgAlpha * 255).roundToInt().coerceIn(0, 255)
+        (rootView?.background as? GradientDrawable)?.setColor(Color.argb(alphaByte, 0, 0, 0))
+        updateUnlockBackdrop()
         inputView?.setTextSize(TypedValue.COMPLEX_UNIT_SP, settings.fontSizeSp * 0.9f)
         outputView?.setTextSize(TypedValue.COMPLEX_UNIT_SP, settings.fontSizeSp)
     }
@@ -786,6 +1191,7 @@ class SubtitleOverlayController(
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(v: View, event: MotionEvent): Boolean {
+            if (isLocked) return false
             val params = layoutParams ?: return false
             val root = rootView ?: return false
             return try {
@@ -843,6 +1249,7 @@ class SubtitleOverlayController(
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(v: View, event: MotionEvent): Boolean {
+            if (isLocked) return false
             val params = layoutParams ?: return false
             val root = rootView ?: return false
             return try {
@@ -893,12 +1300,124 @@ class SubtitleOverlayController(
      */
     enum class ScrollAction { ResetToTop, HoldSteady, ShowLastLine }
 
+    /** Screen-space bounds (physical LEFT/TOP pixels) for the touchable unlock window. */
+    data class UnlockWindowBounds(
+        val x: Int,
+        val y: Int,
+        val width: Int,
+        val height: Int,
+    )
+
     companion object {
         private const val TAG = "SubtitleOverlay"
         private const val MIN_WIDTH_PX = 200
         private const val MIN_HEIGHT_PX = 80
         private const val EDGE_MARGIN_PX = 8
         private const val CONTROLS_AUTO_HIDE_MS = 5_000L
+        private const val LOCK_IDLE_DIM_DELAY_MS = 2_500L
+        private const val LOCK_IDLE_ALPHA = 0.55f
+        private const val DEFAULT_MAX_OBSCURING_OPACITY = 0.8f
+        private const val MIN_PASSTHROUGH_ALPHA = 0.05f
+        private const val MAX_BACKGROUND_ALPHA = 0.95f
+        private const val UNLOCK_BACKDROP_THRESHOLD = 0.25f
+        private const val UNLOCK_BACKDROP_MAX_ALPHA = 0.38f
+
+        internal const val BASE_WINDOW_FLAGS =
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+
+        /** Add or remove FLAG_NOT_TOUCHABLE while preserving all other window flags. */
+        fun effectiveWindowFlags(baseFlags: Int, locked: Boolean): Int =
+            if (locked) {
+                baseFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            } else {
+                baseFlags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            }
+
+        /**
+         * On Android 12+ (API 31+), touches pass through a TYPE_APPLICATION_OVERLAY
+         * window with FLAG_NOT_TOUCHABLE only if LayoutParams.alpha <=
+         * InputManager.getMaximumObscuringOpacityForTouch() (default 0.8f).
+         */
+        fun lockedWindowAlpha(sdkInt: Int, maxObscuringOpacity: Float): Float {
+            if (sdkInt < Build.VERSION_CODES.S) return 1f
+            return maxObscuringOpacity.coerceIn(MIN_PASSTHROUGH_ALPHA, 1f)
+        }
+
+        /**
+         * Compensate the root background drawable opacity for reduced window alpha
+         * in locked mode so the backdrop looks visually steady up to the OS ceiling.
+         */
+        fun compensatedBackgroundAlpha(userBackgroundAlpha: Float, windowAlpha: Float): Float {
+            val clamped = userBackgroundAlpha.coerceIn(0f, MAX_BACKGROUND_ALPHA)
+            return if (windowAlpha > 0.01f && windowAlpha < 1f) {
+                (clamped / windowAlpha).coerceIn(0f, 1f)
+            } else {
+                clamped
+            }
+        }
+
+        /**
+         * When the user sets a fully or nearly transparent subtitle background,
+         * give the floating closed-lock button a subtle dark pill behind it so
+         * the white padlock stays visible over bright apps.
+         */
+        fun unlockBadgeBackdropAlpha(userBackgroundAlpha: Float): Float {
+            val clamped = userBackgroundAlpha.coerceIn(0f, 1f)
+            if (clamped >= UNLOCK_BACKDROP_THRESHOLD) return 0f
+            return ((UNLOCK_BACKDROP_THRESHOLD - clamped) / UNLOCK_BACKDROP_THRESHOLD) *
+                UNLOCK_BACKDROP_MAX_ALPHA
+        }
+
+        /**
+         * Fallback physical screen anchor `[left, top, width, height]` for the lock
+         * button derived from overlay layout params (used before layout / mid-rotation).
+         */
+        fun computeFallbackLockAnchor(
+            overlayX: Int,
+            overlayY: Int,
+            overlayWidth: Int,
+            screenWidth: Int,
+            padH: Int,
+            padV: Int,
+            closeWidth: Int,
+            buttonGap: Int,
+            lockWidth: Int,
+            rowHeight: Int,
+            isRtl: Boolean,
+        ): IntArray {
+            val physicalRootLeft = if (isRtl) screenWidth - overlayX - overlayWidth else overlayX
+            val lockLeft = if (isRtl) {
+                physicalRootLeft + padH + closeWidth + buttonGap
+            } else {
+                physicalRootLeft + overlayWidth - padH - closeWidth - buttonGap - lockWidth
+            }
+            return intArrayOf(lockLeft, overlayY + padV, lockWidth, rowHeight)
+        }
+
+        /**
+         * Center the touchable unlock window over the lock icon's anchor rectangle
+         * and clamp within screen bounds.
+         */
+        fun computeUnlockWindowBounds(
+            anchorLeft: Int,
+            anchorTop: Int,
+            anchorWidth: Int,
+            anchorHeight: Int,
+            unlockWidth: Int,
+            unlockHeight: Int,
+            screenWidth: Int,
+            screenHeight: Int,
+        ): UnlockWindowBounds {
+            val centerX = anchorLeft + anchorWidth / 2
+            val centerY = anchorTop + anchorHeight / 2
+            val maxX = max(0, screenWidth - unlockWidth)
+            val maxY = max(0, screenHeight - unlockHeight)
+            val x = (centerX - unlockWidth / 2).coerceIn(0, maxX)
+            val y = (centerY - unlockHeight / 2).coerceIn(0, maxY)
+            return UnlockWindowBounds(x = x, y = y, width = unlockWidth, height = unlockHeight)
+        }
 
         /**
          * Pure decision: given the current line count, the previous one, and the

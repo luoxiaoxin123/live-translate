@@ -6,6 +6,8 @@
     <string name="notification_subtitle_text">Capturing system audio and translating</string>
     <string name="action_stop">Stop</string>
     <string name="overlay_close">Close captions</string>
+    <string name="overlay_lock">Lock overlay</string>
+    <string name="overlay_unlock">Unlock overlay</string>
 
     <string name="tab_subtitle">Subtitles</string>
     <string name="tab_settings">Settings</string>

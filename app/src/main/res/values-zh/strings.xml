@@ -6,6 +6,8 @@
     <string name="notification_subtitle_text">正在捕获系统音频并翻译</string>
     <string name="action_stop">停止</string>
     <string name="overlay_close">关闭字幕</string>
+    <string name="overlay_lock">锁定悬浮窗</string>
+    <string name="overlay_unlock">解锁悬浮窗</string>
 
     <string name="tab_subtitle">字幕</string>
     <string name="tab_settings">设置</string>
