@@ -29,6 +29,14 @@ class UserSettingsRepository(private val context: Context) {
         val overlayWidthDp = intPreferencesKey("overlay_width_dp")
         val overlayHeightDp = intPreferencesKey("overlay_height_dp")
         val audioSourceMode = stringPreferencesKey("audio_source_mode")
+        val translationProvider = stringPreferencesKey("translation_provider")
+        val doubaoSourceLanguage = stringPreferencesKey("doubao_source_language")
+        val doubaoTargetLanguage = stringPreferencesKey("doubao_target_language")
+        val doubaoVoice = stringPreferencesKey("doubao_voice")
+        val doubaoAppId = stringPreferencesKey("doubao_app_id")
+        val qwenWorkspaceId = stringPreferencesKey("qwen_workspace_id")
+        val qwenTargetLanguage = stringPreferencesKey("qwen_target_language")
+        val qwenAudioModel = stringPreferencesKey("qwen_audio_model")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -51,6 +59,14 @@ class UserSettingsRepository(private val context: Context) {
             prefs[Keys.overlayWidthDp] = next.overlayWidthDp
             prefs[Keys.overlayHeightDp] = next.overlayHeightDp
             prefs[Keys.audioSourceMode] = next.audioSourceMode.name
+            prefs[Keys.translationProvider] = next.translationProvider.name
+            prefs[Keys.doubaoSourceLanguage] = next.doubaoSourceLanguage
+            prefs[Keys.doubaoTargetLanguage] = next.doubaoTargetLanguage
+            prefs[Keys.doubaoVoice] = next.doubaoVoice
+            prefs[Keys.doubaoAppId] = next.doubaoAppId
+            prefs[Keys.qwenWorkspaceId] = next.qwenWorkspaceId
+            prefs[Keys.qwenTargetLanguage] = next.qwenTargetLanguage
+            prefs[Keys.qwenAudioModel] = next.qwenAudioModel
         }
     }
 
@@ -81,5 +97,17 @@ class UserSettingsRepository(private val context: Context) {
         overlayWidthDp = this[Keys.overlayWidthDp] ?: UserSettings.Defaults.OVERLAY_WIDTH_DP,
         overlayHeightDp = this[Keys.overlayHeightDp] ?: UserSettings.Defaults.OVERLAY_HEIGHT_DP,
         audioSourceMode = AudioSourceMode.fromStorage(this[Keys.audioSourceMode]),
+        translationProvider = TranslationProvider.fromStorage(this[Keys.translationProvider]),
+        doubaoSourceLanguage = this[Keys.doubaoSourceLanguage]
+            ?: UserSettings.Defaults.DOUBAO_SOURCE_LANGUAGE,
+        doubaoTargetLanguage = this[Keys.doubaoTargetLanguage]
+            ?: UserSettings.Defaults.DOUBAO_TARGET_LANGUAGE,
+        doubaoVoice = this[Keys.doubaoVoice] ?: UserSettings.Defaults.DOUBAO_VOICE,
+        doubaoAppId = this[Keys.doubaoAppId] ?: UserSettings.Defaults.DOUBAO_APP_ID,
+        qwenWorkspaceId = this[Keys.qwenWorkspaceId] ?: UserSettings.Defaults.QWEN_WORKSPACE_ID,
+        qwenTargetLanguage = this[Keys.qwenTargetLanguage]
+            ?: UserSettings.Defaults.QWEN_TARGET_LANGUAGE,
+        qwenAudioModel = this[Keys.qwenAudioModel]
+            ?: UserSettings.Defaults.QWEN_AUDIO_MODEL_FLASH,
     )
 }

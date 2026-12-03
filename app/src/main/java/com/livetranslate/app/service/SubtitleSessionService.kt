@@ -21,6 +21,7 @@ import com.livetranslate.app.audio.SystemAudioCapturer
 import com.livetranslate.app.audio.TranslatedAudioPlayer
 import com.livetranslate.app.data.AudioSourceMode
 import com.livetranslate.app.data.SupportedLanguages
+import com.livetranslate.app.data.TranslationProvider
 import com.livetranslate.app.data.UserSettings
 import com.livetranslate.app.live.LiveTranslateClient
 import com.livetranslate.app.overlay.SubtitleOverlayController
@@ -266,23 +267,27 @@ class SubtitleSessionService : Service() {
                         is LiveTranslateClient.LiveEvent.InputTranscript -> {
                             appendTranscript(accumulatedInput, event.text)
                             appendFull(fullInput, event.text)
-                            val target = currentSettings.targetLanguageCode
-                            val toggled = if (event.languageCode.isNullOrBlank()) {
-                                sameLanguageMode.onInputTextFallback(
-                                    accumulatedInput.toString(),
-                                    target,
-                                    outputEmpty = accumulatedOutput.isEmpty(),
-                                )
-                            } else {
-                                sameLanguageMode.onDetectedInputLanguage(
-                                    event.languageCode,
-                                    target,
-                                )
-                            }
-                            if (toggled != null) {
-                                applyCaptionMode(toggled)
-                            } else {
+                            if (isNonGeminiProvider()) {
                                 publishCaptionUpdate(inputChanged = true, outputChanged = false)
+                            } else {
+                                val target = currentSettings.targetLanguageCode
+                                val toggled = if (event.languageCode.isNullOrBlank()) {
+                                    sameLanguageMode.onInputTextFallback(
+                                        accumulatedInput.toString(),
+                                        target,
+                                        outputEmpty = accumulatedOutput.isEmpty(),
+                                    )
+                                } else {
+                                    sameLanguageMode.onDetectedInputLanguage(
+                                        event.languageCode,
+                                        target,
+                                    )
+                                }
+                                if (toggled != null) {
+                                    applyCaptionMode(toggled)
+                                } else {
+                                    publishCaptionUpdate(inputChanged = true, outputChanged = false)
+                                }
                             }
                         }
                         is LiveTranslateClient.LiveEvent.OutputTranscript -> {
@@ -356,6 +361,16 @@ class SubtitleSessionService : Service() {
                 // produces captions (e.g. Chinese video → Chinese subtitles).
                 echoTargetLanguage = true,
                 resumptionHandle = handle,
+                provider = currentSettings.translationProvider,
+                doubaoSourceLanguage = currentSettings.doubaoSourceLanguage,
+                doubaoTargetLanguage = currentSettings.doubaoTargetLanguage,
+                doubaoVoice = currentSettings.doubaoVoice,
+                doubaoAppId = currentSettings.doubaoAppId,
+                doubaoResourceId = UserSettings.Defaults.DOUBAO_RESOURCE_ID,
+                qwenWorkspaceId = currentSettings.qwenWorkspaceId,
+                qwenTargetLanguage = currentSettings.qwenTargetLanguage,
+                qwenModelId = UserSettings.Defaults.QWEN_MODEL_ID,
+                qwenAudioModel = currentSettings.qwenAudioModel,
             ),
         )
     }
@@ -508,17 +523,24 @@ class SubtitleSessionService : Service() {
      * the API (needed for captions) but drop the parroted PCM locally.
      */
     private fun applyTranslatedAudioEnabled() {
-        audioPlayer?.setEnabled(
-            sameLanguageMode.shouldPlayTranslatedAudio(currentSettings.playTranslatedAudio),
-        )
+        val enabled = if (isNonGeminiProvider()) {
+            currentSettings.playTranslatedAudio
+        } else {
+            sameLanguageMode.shouldPlayTranslatedAudio(currentSettings.playTranslatedAudio)
+        }
+        audioPlayer?.setEnabled(enabled)
     }
+
+    /** Non-Gemini providers (Doubao/Qwen) have their own streams; never apply Gemini same-language folding. */
+    private fun isNonGeminiProvider(): Boolean =
+        currentSettings.translationProvider != TranslationProvider.GEMINI
 
     private fun publishCaptionUpdate(inputChanged: Boolean, outputChanged: Boolean) {
         val inRaw = accumulatedInput.toString()
         val outRaw = accumulatedOutput.toString()
         val inDisplay = TranscriptLineBreaker.format(inRaw)
         val outDisplay = TranscriptLineBreaker.format(outRaw)
-        if (sameLanguageMode.enabled) {
+        if (!isNonGeminiProvider() && sameLanguageMode.enabled) {
             val line = inDisplay.ifBlank { outDisplay }
             overlay?.updateTranscripts(input = "", output = line)
             val previewLine = SessionBus.formatPreview(

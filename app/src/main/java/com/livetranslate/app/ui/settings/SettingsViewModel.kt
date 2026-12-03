@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.livetranslate.app.data.ApiKeyStore
 import com.livetranslate.app.data.SupportedLanguages
+import com.livetranslate.app.data.TranslationProvider
 import com.livetranslate.app.data.UserSettings
 import com.livetranslate.app.data.UserSettingsRepository
 import com.livetranslate.app.live.LiveTranslateClient
@@ -105,14 +106,45 @@ class SettingsViewModel(
                     continue
                 }
                 val client = LiveTranslateClient()
-                val result = client.testConnection(
-                    LiveTranslateClient.SessionConfig(
+                val sessionConfig = when (s.translationProvider) {
+                    TranslationProvider.DOUBAO -> LiveTranslateClient.SessionConfig(
+                        endpoint = UserSettings.Defaults.DOUBAO_ENDPOINT,
+                        apiKey = key,
+                        modelId = "",
+                        targetLanguageCode = targetLang,
+                        provider = TranslationProvider.DOUBAO,
+                        doubaoSourceLanguage = s.doubaoSourceLanguage,
+                        doubaoTargetLanguage = s.doubaoTargetLanguage,
+                        doubaoVoice = s.doubaoVoice,
+                        doubaoAppId = s.doubaoAppId,
+                    )
+                    TranslationProvider.QWEN -> LiveTranslateClient.SessionConfig(
+                        endpoint = "",
+                        apiKey = key,
+                        modelId = "",
+                        targetLanguageCode = targetLang,
+                        provider = TranslationProvider.QWEN,
+                        qwenWorkspaceId = s.qwenWorkspaceId,
+                        qwenTargetLanguage = s.qwenTargetLanguage,
+                    )
+                    TranslationProvider.QWEN_AUDIO -> LiveTranslateClient.SessionConfig(
+                        endpoint = "",
+                        apiKey = key,
+                        modelId = "",
+                        targetLanguageCode = targetLang,
+                        provider = TranslationProvider.QWEN_AUDIO,
+                        qwenWorkspaceId = s.qwenWorkspaceId,
+                        qwenTargetLanguage = s.qwenTargetLanguage,
+                        qwenAudioModel = s.qwenAudioModel,
+                    )
+                    else -> LiveTranslateClient.SessionConfig(
                         endpoint = endpoint,
                         apiKey = key,
                         modelId = modelId,
                         targetLanguageCode = targetLang,
-                    ),
-                )
+                    )
+                }
+                val result = client.testConnection(sessionConfig)
                 client.destroy()
                 if (result.isSuccess) {
                     okCount++

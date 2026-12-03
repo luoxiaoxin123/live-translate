@@ -123,6 +123,7 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-squircle:0.9.3")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.protobuf:protobuf-java:4.29.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
 

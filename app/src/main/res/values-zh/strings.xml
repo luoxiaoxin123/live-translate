@@ -47,6 +47,24 @@
     <string name="settings_subtitle">API、字幕外观与译音</string>
     <string name="settings_api">API 连接</string>
     <string name="settings_api_desc">默认对接 Google AI Studio Live Translate。可自定义兼容端点。</string>
+    <string name="settings_provider">服务商</string>
+    <string name="settings_provider_gemini">Gemini</string>
+    <string name="settings_provider_doubao">豆包同传</string>
+    <string name="settings_provider_qwen">通义同传</string>
+    <string name="settings_qwen_workspace">WorkspaceId</string>
+    <string name="settings_qwen_target">目标语种</string>
+    <string name="settings_qwen_fixed">通义同传端点由 WorkspaceId 生成；模型 qwen3.8-livetranslate-flash-realtime；源语种自动识别</string>
+    <string name="settings_qwen_hint">API Key 填上面的 API Key 框（DashScope Key）；WorkspaceId 在百炼控制台业务空间获取</string>
+    <string name="settings_provider_qwen_audio">通义对话(实验)</string>
+    <string name="settings_qwen_audio_model">对话模型</string>
+    <string name="settings_qwen_audio_fixed">通义对话为通用语音对话模型，靠提示词做翻译；端点由 WorkspaceId 生成</string>
+    <string name="settings_qwen_audio_hint">实验项，翻译质量/连续性可能不如“通义同传”；flash 最便宜，plus 质量更好</string>
+    <string name="settings_doubao_source">源语言 code</string>
+    <string name="settings_doubao_target">目标语言 code</string>
+    <string name="settings_doubao_voice">音色 speaker_id（留空=复刻）</string>
+    <string name="settings_doubao_appid">AppId（可选，旧版控制台）</string>
+    <string name="settings_doubao_hint">豆包 API Key 填在上面的 API Key 框（新版=X-Api-Key）。Resource ID 固定为 volc.service_type.10053。</string>
+    <string name="settings_doubao_fixed">豆包端点固定：wss://openspeech.bytedance.com/api/v4/ast/v2/translate；无需模型 ID（资源 ID=volc.service_type.10053）</string>
     <string name="settings_endpoint">API 端点</string>
     <string name="settings_api_key">API Key</string>
     <string name="settings_api_key_n">API Key %1$d</string>

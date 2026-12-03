@@ -19,6 +19,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -45,6 +48,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.livetranslate.app.BuildConfig
 import com.livetranslate.app.R
 import com.livetranslate.app.data.ApiKeyStore
+import com.livetranslate.app.data.DoubaoLanguages
+import com.livetranslate.app.data.TranslationProvider
+import com.livetranslate.app.data.UserSettings
 import com.livetranslate.app.ui.components.PageTitle
 import com.livetranslate.app.ui.components.SectionCard
 import com.livetranslate.app.ui.components.SettingSwitchRow
@@ -57,6 +63,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     modifier: Modifier = Modifier,
@@ -130,22 +137,122 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
+                    text = stringResource(R.string.settings_provider),
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                viewModel.update { it.copy(translationProvider = TranslationProvider.GEMINI) }
+                            },
+                        ) {
+                            androidx.compose.material3.Text(
+                                text = stringResource(R.string.settings_provider_gemini),
+                                color = if (settings.translationProvider == TranslationProvider.GEMINI) {
+                                    Booth.Accent
+                                } else {
+                                    MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                },
+                            )
+                        }
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                viewModel.update { it.copy(translationProvider = TranslationProvider.DOUBAO) }
+                            },
+                        ) {
+                            androidx.compose.material3.Text(
+                                text = stringResource(R.string.settings_provider_doubao),
+                                color = if (settings.translationProvider == TranslationProvider.DOUBAO) {
+                                    Booth.Accent
+                                } else {
+                                    MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                viewModel.update { it.copy(translationProvider = TranslationProvider.QWEN) }
+                            },
+                        ) {
+                            androidx.compose.material3.Text(
+                                text = stringResource(R.string.settings_provider_qwen),
+                                color = if (settings.translationProvider == TranslationProvider.QWEN) {
+                                    Booth.Accent
+                                } else {
+                                    MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                },
+                            )
+                        }
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                viewModel.update {
+                                    it.copy(translationProvider = TranslationProvider.QWEN_AUDIO)
+                                }
+                            },
+                        ) {
+                            androidx.compose.material3.Text(
+                                text = stringResource(R.string.settings_provider_qwen_audio),
+                                color = if (settings.translationProvider == TranslationProvider.QWEN_AUDIO) {
+                                    Booth.Accent
+                                } else {
+                                    MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                },
+                            )
+                        }
+                    }
+                }
+                Text(
                     text = stringResource(R.string.settings_api_desc),
                     fontSize = 13.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
-                OutlinedTextField(
-                    value = endpointField,
-                    onValueChange = { v ->
-                        endpointField = v
-                        viewModel.update { it.copy(endpoint = v.text.trim()) }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { androidx.compose.material3.Text(stringResource(R.string.settings_endpoint)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = fieldColors,
-                )
+                if (settings.translationProvider == TranslationProvider.GEMINI) {
+                    OutlinedTextField(
+                        value = endpointField,
+                        onValueChange = { v ->
+                            endpointField = v
+                            viewModel.update { it.copy(endpoint = v.text.trim()) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { androidx.compose.material3.Text(stringResource(R.string.settings_endpoint)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = fieldColors,
+                    )
+                } else if (settings.translationProvider == TranslationProvider.DOUBAO) {
+                    Text(
+                        text = stringResource(R.string.settings_doubao_fixed),
+                        fontSize = 13.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                } else if (settings.translationProvider == TranslationProvider.QWEN) {
+                    Text(
+                        text = stringResource(R.string.settings_qwen_fixed),
+                        fontSize = 13.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.settings_qwen_audio_fixed),
+                        fontSize = 13.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
 
                 Text(
                     text = stringResource(R.string.settings_api_keys_hint),
@@ -218,18 +325,267 @@ fun SettingsScreen(
                     onClick = { revealKey = !revealKey },
                 )
 
-                OutlinedTextField(
-                    value = modelField,
-                    onValueChange = { v ->
-                        modelField = v
-                        viewModel.update { it.copy(modelId = v.text.trim()) }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { androidx.compose.material3.Text(stringResource(R.string.settings_model_id)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = fieldColors,
-                )
+                if (settings.translationProvider == TranslationProvider.DOUBAO) {
+                    Text(
+                        text = stringResource(R.string.settings_doubao_hint),
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    var sourceExpanded by remember { mutableStateOf(false) }
+                    ExposedDropdownMenuBox(
+                        expanded = sourceExpanded,
+                        onExpandedChange = { sourceExpanded = !sourceExpanded },
+                    ) {
+                        OutlinedTextField(
+                            value = DoubaoLanguages.label(
+                                DoubaoLanguages.sourceOptions,
+                                settings.doubaoSourceLanguage,
+                            ),
+                            onValueChange = {},
+                            readOnly = true,
+                            modifier = Modifier.menuAnchor().fillMaxWidth(),
+                            label = { androidx.compose.material3.Text(stringResource(R.string.settings_doubao_source)) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = sourceExpanded) },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = fieldColors,
+                        )
+                        ExposedDropdownMenu(
+                            expanded = sourceExpanded,
+                            onDismissRequest = { sourceExpanded = false },
+                        ) {
+                            DoubaoLanguages.sourceOptions.forEach { (code, name) ->
+                                DropdownMenuItem(
+                                    text = { androidx.compose.material3.Text("$name ($code)") },
+                                    onClick = {
+                                        viewModel.update { it.copy(doubaoSourceLanguage = code) }
+                                        sourceExpanded = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    var targetExpanded by remember { mutableStateOf(false) }
+                    ExposedDropdownMenuBox(
+                        expanded = targetExpanded,
+                        onExpandedChange = { targetExpanded = !targetExpanded },
+                    ) {
+                        OutlinedTextField(
+                            value = DoubaoLanguages.label(
+                                DoubaoLanguages.targetOptions,
+                                settings.doubaoTargetLanguage,
+                            ),
+                            onValueChange = {},
+                            readOnly = true,
+                            modifier = Modifier.menuAnchor().fillMaxWidth(),
+                            label = { androidx.compose.material3.Text(stringResource(R.string.settings_doubao_target)) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = targetExpanded) },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = fieldColors,
+                        )
+                        ExposedDropdownMenu(
+                            expanded = targetExpanded,
+                            onDismissRequest = { targetExpanded = false },
+                        ) {
+                            DoubaoLanguages.targetOptions.forEach { (code, name) ->
+                                DropdownMenuItem(
+                                    text = { androidx.compose.material3.Text("$name ($code)") },
+                                    onClick = {
+                                        viewModel.update { it.copy(doubaoTargetLanguage = code) }
+                                        targetExpanded = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    val voiceOptions = listOf(
+                        "" to "复刻原声",
+                        "zh_female_vv_uranus_bigtts" to "女声",
+                        "zh_male_jingqiangkanye_emo_mars_bigtts" to "男声",
+                    )
+                    Text(stringResource(R.string.settings_doubao_voice), fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        voiceOptions.forEach { (value, label) ->
+                            TextButton(
+                                text = (if (settings.doubaoVoice == value) "● " else "") + label,
+                                onClick = { viewModel.update { it.copy(doubaoVoice = value) } },
+                            )
+                        }
+                    }
+                    Text(
+                        text = "speaker_id: " + settings.doubaoVoice.ifBlank { "(复刻说话人音色)" },
+                        fontSize = 11.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    OutlinedTextField(
+                        value = settings.doubaoAppId,
+                        onValueChange = { v ->
+                            viewModel.update { it.copy(doubaoAppId = v.trim()) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { androidx.compose.material3.Text(stringResource(R.string.settings_doubao_appid)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = fieldColors,
+                    )
+                }
+
+                if (settings.translationProvider == TranslationProvider.QWEN) {
+                    Text(
+                        text = stringResource(R.string.settings_qwen_hint),
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    OutlinedTextField(
+                        value = settings.qwenWorkspaceId,
+                        onValueChange = { v ->
+                            viewModel.update { it.copy(qwenWorkspaceId = v.trim()) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { androidx.compose.material3.Text(stringResource(R.string.settings_qwen_workspace)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = fieldColors,
+                    )
+                    var qwenTargetExpanded by remember { mutableStateOf(false) }
+                    ExposedDropdownMenuBox(
+                        expanded = qwenTargetExpanded,
+                        onExpandedChange = { qwenTargetExpanded = !qwenTargetExpanded },
+                    ) {
+                        OutlinedTextField(
+                            value = DoubaoLanguages.label(
+                                DoubaoLanguages.qwenTargetOptions,
+                                settings.qwenTargetLanguage,
+                            ),
+                            onValueChange = {},
+                            readOnly = true,
+                            modifier = Modifier.menuAnchor().fillMaxWidth(),
+                            label = { androidx.compose.material3.Text(stringResource(R.string.settings_qwen_target)) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = qwenTargetExpanded) },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = fieldColors,
+                        )
+                        ExposedDropdownMenu(
+                            expanded = qwenTargetExpanded,
+                            onDismissRequest = { qwenTargetExpanded = false },
+                        ) {
+                            DoubaoLanguages.qwenTargetOptions.forEach { (code, name) ->
+                                DropdownMenuItem(
+                                    text = { androidx.compose.material3.Text("$name ($code)") },
+                                    onClick = {
+                                        viewModel.update { it.copy(qwenTargetLanguage = code) }
+                                        qwenTargetExpanded = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (settings.translationProvider == TranslationProvider.QWEN_AUDIO) {
+                    Text(
+                        text = stringResource(R.string.settings_qwen_audio_hint),
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    OutlinedTextField(
+                        value = settings.qwenWorkspaceId,
+                        onValueChange = { v ->
+                            viewModel.update { it.copy(qwenWorkspaceId = v.trim()) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { androidx.compose.material3.Text(stringResource(R.string.settings_qwen_workspace)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = fieldColors,
+                    )
+                    val audioModels = listOf(
+                        UserSettings.Defaults.QWEN_AUDIO_MODEL_FLASH to "Flash",
+                        UserSettings.Defaults.QWEN_AUDIO_MODEL_PLUS to "Plus",
+                    )
+                    var audioModelExpanded by remember { mutableStateOf(false) }
+                    ExposedDropdownMenuBox(
+                        expanded = audioModelExpanded,
+                        onExpandedChange = { audioModelExpanded = !audioModelExpanded },
+                    ) {
+                        OutlinedTextField(
+                            value = DoubaoLanguages.label(
+                                audioModels,
+                                settings.qwenAudioModel,
+                            ),
+                            onValueChange = {},
+                            readOnly = true,
+                            modifier = Modifier.menuAnchor().fillMaxWidth(),
+                            label = { androidx.compose.material3.Text(stringResource(R.string.settings_qwen_audio_model)) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = audioModelExpanded) },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = fieldColors,
+                        )
+                        ExposedDropdownMenu(
+                            expanded = audioModelExpanded,
+                            onDismissRequest = { audioModelExpanded = false },
+                        ) {
+                            audioModels.forEach { (value, label) ->
+                                DropdownMenuItem(
+                                    text = { androidx.compose.material3.Text("$label ($value)") },
+                                    onClick = {
+                                        viewModel.update { it.copy(qwenAudioModel = value) }
+                                        audioModelExpanded = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    var qwenAudioTargetExpanded by remember { mutableStateOf(false) }
+                    ExposedDropdownMenuBox(
+                        expanded = qwenAudioTargetExpanded,
+                        onExpandedChange = { qwenAudioTargetExpanded = !qwenAudioTargetExpanded },
+                    ) {
+                        OutlinedTextField(
+                            value = DoubaoLanguages.label(
+                                DoubaoLanguages.qwenTargetOptions,
+                                settings.qwenTargetLanguage,
+                            ),
+                            onValueChange = {},
+                            readOnly = true,
+                            modifier = Modifier.menuAnchor().fillMaxWidth(),
+                            label = { androidx.compose.material3.Text(stringResource(R.string.settings_qwen_target)) },
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = qwenAudioTargetExpanded)
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = fieldColors,
+                        )
+                        ExposedDropdownMenu(
+                            expanded = qwenAudioTargetExpanded,
+                            onDismissRequest = { qwenAudioTargetExpanded = false },
+                        ) {
+                            DoubaoLanguages.qwenTargetOptions.forEach { (code, name) ->
+                                DropdownMenuItem(
+                                    text = { androidx.compose.material3.Text("$name ($code)") },
+                                    onClick = {
+                                        viewModel.update { it.copy(qwenTargetLanguage = code) }
+                                        qwenAudioTargetExpanded = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (settings.translationProvider == TranslationProvider.GEMINI) {
+                    OutlinedTextField(
+                        value = modelField,
+                        onValueChange = { v ->
+                            modelField = v
+                            viewModel.update { it.copy(modelId = v.text.trim()) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { androidx.compose.material3.Text(stringResource(R.string.settings_model_id)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = fieldColors,
+                    )
+                }
                 Button(
                     onClick = {
                         viewModel.saveApiKeys()
