@@ -8,11 +8,33 @@
 
 想在 Windows 电脑上使用？欢迎体验[实时翻译 Windows 版](https://github.com/luoxiaoxin123/live-translate-windows)。
 
-基于 [Google Gemini Live Translate](https://ai.google.dev/gemini-api/docs/live-api/live-translate)（模型 `gemini-3.5-live-translate-preview`）的 **Android & HarmonyOS 7（API 26）实时字幕**应用。
+基于 [Google Gemini Live Translate](https://ai.google.dev/gemini-api/docs/live-api/live-translate)（模型 `gemini-3.5-live-translate-preview`）的 **Android & HarmonyOS 7（API 26）实时字幕**应用；**本 fork 在 Android 端额外支持豆包同传、通义同传与通义对话**（见[本 fork 说明](#本-fork多服务商android)）。
 
 App 可捕获**其它应用正在播放的声音**、**麦克风**或两者混合，推到 Live Translate 接口，并在屏幕上显示**可拖动的半透明悬浮字幕**。可选打开**译音**，与原片声音并行播放。停止后还可把本次原文/译文导出为 Markdown。
 
 **HarmonyOS 7** 版本（位于 `harmony/` 目录）基于 **ArkUI** 原生开发，适配**手机、平板与二合一 / 电脑设备**，并接入 HarmonyOS 7 **沉浸光感**（`ImmersiveMaterial`）材质特性。
+
+---
+
+## 本 fork：多服务商（Android）
+
+本项目 fork 自 [luoxiaoxin123/live-translate](https://github.com/luoxiaoxin123/live-translate)。**Android** 端保留原有 Google Gemini Live Translate，并新增三个服务商，可在 **设置 → 服务商** 切换：
+
+| 服务商 | 模型 / 资源 | 输出 | 说明 |
+|---|---|---|---|
+| Google Gemini | `gemini-3.5-live-translate-preview` | 字幕 + 可选译音 | 原路径，未改动 |
+| 火山豆包同传（Doubao AST 2.0） | 资源 ID `volc.service_type.10053`（无模型 ID） | 字幕 + 译音（16 kHz PCM） | 可选源语言；音色：复刻/女声/男声 |
+| 通义同传（Qwen LiveTranslate） | `qwen3.8-livetranslate-flash-realtime` | 字幕 + 译音（24 kHz PCM） | 源语种自动识别；目标语种可选 |
+| 通义对话（实验） | `qwen-audio-3.1-realtime-flash` / `plus` | 字幕 + 译音 | 通用语音对话模型，靠提示词翻译；质量可能较低 |
+
+> `harmony/` 下的 **HarmonyOS** 版未改动，仍只支持 Google Gemini。
+
+### 各服务商配置
+
+- **Google Gemini**：端点/模型默认即可；填 Google AI Studio API Key。
+- **豆包同传**：设置 → 服务商 → 豆包同传；API Key 填火山引擎（新版控制台）；端点固定 `wss://openspeech.bytedance.com/api/v4/ast/v2/translate`，资源 ID `volc.service_type.10053`；选源/目标语言与音色（复刻/女声/男声）；无模型 ID。
+- **通义同传**：设置 → 服务商 → 通义同传；API Key 填百炼 DashScope Key；填 **WorkspaceId**（百炼业务空间 ID）；选目标语种；端点由 WorkspaceId 生成。
+- **通义对话（实验）**：设置 → 服务商 → 通义对话(实验)；同一 DashScope Key + WorkspaceId；选模型 `flash`/`plus` 与目标语种；靠提示词“只翻译不回答”，属通用对话模型，质量/连续性可能不如通义同传。
 
 ---
 
@@ -42,7 +64,7 @@ App 可捕获**其它应用正在播放的声音**、**麦克风**或两者混�
 
 - **Android：** Android **10 及以上**（API 29，系统内录需要）
 - **HarmonyOS：** HarmonyOS **7**（API **26**，支持手机 / 平板 / 二合一与电脑设备）
-- [Google AI Studio](https://aistudio.google.com/) 的 API Key
+- 服务商 API Key：[Google AI Studio](https://aistudio.google.com/)（Gemini）、火山引擎（豆包）、阿里云百炼 / DashScope（通义）
 
 ### 从源码编译
 
@@ -71,9 +93,11 @@ App 可捕获**其它应用正在播放的声音**、**麦克风**或两者混�
 
 ### 2. 配置 API
 
+> 豆包 / 通义请先看上方[本 fork 说明](#本-fork多服务商android)，在「设置 → 服务商」里切换。
+
 1. 打开 App → **设置**
 2. 填入一个或多个 **API Key**（最多 10 个；最后一行左侧 `+` 添加，非首行右侧 `−` 删除）
-3. 默认一般不用改：
+3. Gemini 默认一般不用改：
    - **端点：**  
      `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`
    - **模型：** `gemini-3.5-live-translate-preview`
@@ -189,7 +213,10 @@ harmony/entry/src/main/ets/                    # HarmonyOS 7（ArkTS + 原生 Ar
 - 部分 App / DRM 内容**禁止**被内录 → 媒体音模式下无声可译（可改用麦克风）  
 - Live Translate 只接受**目标语言**，源语言由接口自动检测。已打开 `echoTargetLanguage`：原声已是目标语时（例如中文视频、目标也是中文）仍会出字幕，并自动收成一行
 - 连续流字幕不好做句对句对齐，导出 MD 是「全文原文 + 全文译文」两段，不是逐句对照  
-- 预览模型与配额可能变化；端点与模型 ID 可在设置中修改  
+- 预览模型与配额可能变化；端点与模型 ID 可在设置中修改
+- 本 fork 的豆包 / 通义服务商**仅 Android 端**支持；HarmonyOS 版仍只用 Gemini
+- 豆包同传**没有模型 ID**（固定资源 ID）；通义同传需要百炼 **WorkspaceId**
+- **通义对话（实验）**是通用语音对话模型，靠提示词翻译，并非专用同传；连续性与质量可能不如通义同传  
 
 ---
 

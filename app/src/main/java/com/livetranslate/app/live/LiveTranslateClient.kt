@@ -25,7 +25,13 @@ import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import com.livetranslate.app.R
+import com.livetranslate.app.data.TranslationProvider
 import com.livetranslate.app.util.AppStrings
+import data.speech.ast.AstService
+import data.speech.common.Rpcmeta
+import data.speech.event.Events
+import data.speech.understanding.AuBase
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -70,6 +76,27 @@ class LiveTranslateClient {
 
     @Volatile
     private var webSocket: WebSocket? = null
+
+    /** True while the active connection speaks the Volcengine (Doubao) AST protocol. */
+    @Volatile
+    private var isDoubao = false
+
+    /** True while the active connection speaks the Alibaba Qwen realtime protocol. */
+    @Volatile
+    private var isQwen = false
+
+    /** True when the active Qwen connection is the Qwen-Audio chat (prompt-driven) variant. */
+    @Volatile
+    private var qwenIsAudioConv = false
+
+    /** Session id for the active Doubao connection; null for Gemini. */
+    @Volatile
+    private var doubaoSessionId: String? = null
+
+    /** Accumulated source/translation text for the current Doubao subtitle line. */
+    private val doubaoSourceSeen = StringBuilder()
+    private val doubaoTranslationSeen = StringBuilder()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Gate for live audio: true only while the current connection can take it. */
@@ -136,6 +163,17 @@ class LiveTranslateClient {
         val echoTargetLanguage: Boolean = true,
         /** Server-issued handle; non-null reconnects into the previous session. */
         val resumptionHandle: String? = null,
+        val provider: TranslationProvider = TranslationProvider.GEMINI,
+        val doubaoSourceLanguage: String = "en",
+        val doubaoTargetLanguage: String = "zh",
+        val doubaoVoice: String = "zh_female_vv_uranus_bigtts",
+        val doubaoAppId: String = "",
+        val doubaoResourceId: String = "volc.service_type.10053",
+        val doubaoEndpoint: String = "wss://openspeech.bytedance.com/api/v4/ast/v2/translate",
+        val qwenWorkspaceId: String = "",
+        val qwenTargetLanguage: String = "zh",
+        val qwenModelId: String = "qwen3.8-livetranslate-flash-realtime",
+        val qwenAudioModel: String = "qwen-audio-3.1-realtime-flash",
     )
 
     sealed class ConnectionState {
@@ -162,6 +200,12 @@ class LiveTranslateClient {
     }
 
     fun connect(config: SessionConfig) {
+        // Best-effort graceful close of a previous Doubao session before replacing it.
+        val oldWs = webSocket
+        val oldSession = doubaoSessionId
+        if (isDoubao && oldWs != null && oldSession != null) {
+            runCatching { oldWs.send(ByteString.of(*buildDoubaoFinish(oldSession))) }
+        }
         closeInternal(intentional = true, notify = false)
         intentionalClose.set(false)
         setupComplete.set(false)
@@ -173,8 +217,28 @@ class LiveTranslateClient {
             fail(AppStrings.get(R.string.client_error_api_key_empty))
             return
         }
-        if (config.endpoint.trim().isBlank()) {
+        val endpoint = if (config.provider == TranslationProvider.DOUBAO) {
+            config.doubaoEndpoint
+        } else {
+            config.endpoint
+        }
+        // Qwen builds its URL from the workspace id, so an empty `endpoint` is fine.
+        if (config.provider != TranslationProvider.QWEN &&
+            config.provider != TranslationProvider.QWEN_AUDIO &&
+            endpoint.trim().isBlank()
+        ) {
             fail(AppStrings.get(R.string.client_error_endpoint_empty))
+            return
+        }
+
+        if (config.provider == TranslationProvider.DOUBAO) {
+            connectDoubao(config, key)
+            return
+        }
+        if (config.provider == TranslationProvider.QWEN ||
+            config.provider == TranslationProvider.QWEN_AUDIO
+        ) {
+            connectQwen(config, key)
             return
         }
 
@@ -269,6 +333,437 @@ class LiveTranslateClient {
     }
 
     /**
+     * Volcengine (Doubao) AST v2 connection: binary Protobuf over WebSocket.
+     * Endpoint/headers per the public sample; audio in (raw wav/16k/16bit/mono)
+     * and audio out (pcm/16k, matching the app's PCM16 player) are 80ms/2.5KB
+     * frames driven by the same [sendPcm16le] entry point.
+     */
+    private fun connectDoubao(config: SessionConfig, key: String) {
+        isDoubao = true
+        doubaoSourceSeen.setLength(0)
+        doubaoTranslationSeen.setLength(0)
+        val sessionId = UUID.randomUUID().toString()
+        doubaoSessionId = sessionId
+
+        emitDebug("连接中… ${config.doubaoEndpoint}")
+
+        val requestBuilder = Request.Builder().url(config.doubaoEndpoint.trim())
+        val appId = config.doubaoAppId.trim()
+        if (appId.isNotBlank()) {
+            // Legacy console: App ID + access key.
+            requestBuilder.addHeader("X-Api-App-Id", appId)
+            requestBuilder.addHeader("X-Api-Access-Key", key)
+        } else {
+            // New console: API key.
+            requestBuilder.addHeader("X-Api-Key", key)
+        }
+        requestBuilder.addHeader("X-Api-Resource-Id", config.doubaoResourceId)
+        requestBuilder.addHeader("X-Api-Connect-Id", UUID.randomUUID().toString())
+        // No Content-Type on the WS handshake.
+        val request = requestBuilder.build()
+
+        webSocket = client.newWebSocket(
+            request,
+            object : WebSocketListener() {
+                private fun isStale(ws: WebSocket): Boolean = ws !== this@LiveTranslateClient.webSocket
+
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (isStale(webSocket)) return
+                    Log.i(TAG, "Doubao WebSocket open code=${response.code}")
+                    emitDebug("豆包 WebSocket 已打开，发送 StartSession…")
+                    val bytes = buildDoubaoStartSession(config, sessionId)
+                    val ok = webSocket.send(ByteString.of(*bytes))
+                    if (!ok) {
+                        fail(AppStrings.get(R.string.client_error_send_setup))
+                    }
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (isStale(webSocket)) return
+                    emitDebug("豆包非二进制帧: ${text.take(200)}")
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    if (isStale(webSocket)) return
+                    handleDoubaoMessage(bytes)
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (isStale(webSocket)) return
+                    if (intentionalClose.get()) return
+                    val body = runCatching { response?.body?.string() }.getOrNull()
+                    val code = response?.code
+                    val msg = buildString {
+                        append(t.message ?: t.javaClass.simpleName)
+                        if (code != null) append(" (HTTP $code)")
+                        if (!body.isNullOrBlank()) append(" · $body")
+                    }
+                    Log.e(TAG, "Doubao WebSocket failure: $msg", t)
+                    fail(msg)
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    if (isStale(webSocket)) return
+                    Log.i(TAG, "Doubao WebSocket closing: $code $reason")
+                    setupComplete.set(false)
+                    if (!intentionalClose.get() && !connectionWasReady.get()) {
+                        fail(
+                            AppStrings.get(
+                                R.string.client_error_closed_before_setup,
+                                code,
+                                reason.ifBlank { "(no reason)" },
+                            ),
+                        )
+                    }
+                    webSocket.close(code, reason)
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (isStale(webSocket)) return
+                    Log.i(TAG, "Doubao WebSocket closed: $code $reason")
+                    if (intentionalClose.get()) {
+                        _connectionState.value = ConnectionState.Idle
+                        return
+                    }
+                    if (!connectionWasReady.get() && _connectionState.value !is ConnectionState.Failed) {
+                        fail(
+                            AppStrings.get(
+                                R.string.client_error_closed,
+                                code,
+                                reason.ifBlank { "(no reason)" },
+                            ),
+                        )
+                    } else if (_connectionState.value !is ConnectionState.Failed) {
+                        _connectionState.value = ConnectionState.Closed
+                    }
+                }
+            },
+        )
+    }
+
+    private fun buildDoubaoStartSession(config: SessionConfig, sessionId: String): ByteArray {
+        val sourceAudio = AuBase.Audio.newBuilder()
+            .setFormat("wav")
+            .setCodec("raw")
+            .setRate(16_000)
+            .setBits(16)
+            .setChannel(1)
+            .build()
+        val targetAudio = AuBase.Audio.newBuilder()
+            .setFormat("pcm")
+            .setRate(16_000)
+            .build()
+        val reqParams = AstService.ReqParams.newBuilder()
+            .setMode("s2s")
+            .setSourceLanguage(config.doubaoSourceLanguage.trim().ifBlank { "en" })
+            .setTargetLanguage(config.doubaoTargetLanguage.trim().ifBlank { "zh" })
+            .apply {
+                if (config.doubaoVoice.isNotBlank()) setSpeakerId(config.doubaoVoice)
+            }
+            .build()
+        return AstService.TranslateRequest.newBuilder()
+            .setRequestMeta(Rpcmeta.RequestMeta.newBuilder().setSessionID(sessionId))
+            .setEvent(Events.Type.StartSession)
+            .setSourceAudio(sourceAudio)
+            .setTargetAudio(targetAudio)
+            .setRequest(reqParams)
+            .build()
+            .toByteArray()
+    }
+
+    private fun buildDoubaoFinish(sessionId: String): ByteArray =
+        AstService.TranslateRequest.newBuilder()
+            .setRequestMeta(Rpcmeta.RequestMeta.newBuilder().setSessionID(sessionId))
+            .setEvent(Events.Type.FinishSession)
+            .build()
+            .toByteArray()
+
+    /**
+     * Emit only the new part of a subtitle line. Handles both server semantics:
+     * incremental chunks (`text` extends what we already saw) and full
+     * re-sends (`text` == accumulated, or a rewrite → emit the whole new text).
+     */
+    private fun emitDoubaoDelta(text: String, isSource: Boolean) {
+        if (text.isEmpty()) return
+        val seen = if (isSource) doubaoSourceSeen else doubaoTranslationSeen
+        val delta = when {
+            text == seen.toString() -> ""
+            text.startsWith(seen.toString()) -> text.substring(seen.length)
+            else -> text
+        }
+        if (delta.isEmpty()) return
+        seen.append(delta)
+        emitEvent(
+            if (isSource) LiveEvent.InputTranscript(delta) else LiveEvent.OutputTranscript(delta),
+        )
+    }
+
+    private fun handleDoubaoMessage(bytes: ByteString) {
+        try {
+            val resp = AstService.TranslateResponse.parseFrom(bytes.toByteArray())
+            val event = resp.eventValue
+            Log.d(TAG, "← doubao event=$event")
+            when (event) {
+                Events.Type.SessionStarted_VALUE -> {
+                    completeSetup()
+                    _connectionState.value = ConnectionState.Ready
+                    if (!_events.tryEmit(LiveEvent.SetupComplete)) {
+                        scope.launch { _events.emit(LiveEvent.SetupComplete) }
+                    }
+                }
+                Events.Type.SourceSubtitleStart_VALUE -> {
+                    doubaoSourceSeen.setLength(0)
+                }
+                Events.Type.SourceSubtitleResponse_VALUE -> {
+                    emitDoubaoDelta(resp.text, true)
+                }
+                Events.Type.SourceSubtitleEnd_VALUE -> {
+                    emitDoubaoDelta(resp.text, true)
+                }
+                Events.Type.TranslationSubtitleStart_VALUE -> {
+                    doubaoTranslationSeen.setLength(0)
+                }
+                Events.Type.TranslationSubtitleResponse_VALUE -> {
+                    emitDoubaoDelta(resp.text, false)
+                }
+                Events.Type.TranslationSubtitleEnd_VALUE -> {
+                    emitDoubaoDelta(resp.text, false)
+                }
+                Events.Type.TTSResponse_VALUE -> {
+                    val data = resp.data
+                    if (data.size() > 0) {
+                        emitEvent(LiveEvent.AudioChunk(data.toByteArray(), "audio/pcm;rate=16000"))
+                    }
+                }
+                Events.Type.TTSSentenceEnd_VALUE -> {
+                    val data = resp.data
+                    if (data.size() > 0) {
+                        emitEvent(LiveEvent.AudioChunk(data.toByteArray(), "audio/pcm;rate=16000"))
+                    }
+                }
+                Events.Type.SessionFailed_VALUE -> {
+                    val meta = resp.responseMeta
+                    fail("豆包: [${meta.statusCode}] ${meta.message}".trim())
+                }
+                Events.Type.SessionFinished_VALUE -> {
+                    if (_connectionState.value !is ConnectionState.Failed) {
+                        _connectionState.value = ConnectionState.Closed
+                    }
+                }
+                Events.Type.SessionCanceled_VALUE -> {
+                    if (_connectionState.value !is ConnectionState.Failed) {
+                        _connectionState.value = ConnectionState.Closed
+                    }
+                }
+                Events.Type.UsageResponse_VALUE -> {
+                    emitDebug("豆包用量: ${resp.responseMeta}")
+                }
+                else -> emitDebug("豆包事件 $event")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse Doubao message: ${e.message}")
+            emitDebug("解析豆包消息失败: ${e.message}")
+        }
+    }
+
+    /**
+     * Alibaba Bailian "通义同传" realtime connection (text JSON frames over WS).
+     * URL is derived from the workspace id; auth is `Authorization: Bearer <key>`.
+     * Audio in: 16k PCM16 mono as base64 append frames. Audio out: 24k PCM.
+     */
+    private fun connectQwen(config: SessionConfig, key: String) {
+        isQwen = true
+        val isAudioConv = config.provider == TranslationProvider.QWEN_AUDIO
+        qwenIsAudioConv = isAudioConv
+        val workspaceId = config.qwenWorkspaceId.trim()
+        if (workspaceId.isBlank()) {
+            fail("请填写通义 WorkspaceId")
+            return
+        }
+        val model = if (isAudioConv) {
+            config.qwenAudioModel.trim().ifBlank { "qwen-audio-3.1-realtime-flash" }
+        } else {
+            config.qwenModelId.trim().ifBlank { "qwen3.8-livetranslate-flash-realtime" }
+        }
+        val url = "wss://$workspaceId.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime?model=$model"
+        Log.i(TAG, "Connecting Qwen (key redacted): $url")
+        emitDebug("连接中… $url")
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer $key")
+            .build()
+
+        webSocket = client.newWebSocket(
+            request,
+            object : WebSocketListener() {
+                private fun isStale(ws: WebSocket): Boolean = ws !== this@LiveTranslateClient.webSocket
+
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (isStale(webSocket)) return
+                    Log.i(TAG, "Qwen WebSocket open code=${response.code}")
+                    emitDebug("通义 WebSocket 已打开，发送 session.update…")
+                    val target = config.qwenTargetLanguage.trim().ifBlank { "zh" }
+                    val session = if (isAudioConv) {
+                        // Qwen-Audio chat variant: no translation field, force translation by prompt.
+                        val targetName = qwenTargetName(target)
+                        JSONObject()
+                            .put("modalities", JSONArray().put("text").put("audio"))
+                            .put(
+                                "instructions",
+                                "你是一个实时同声传译员。把用户说的内容翻译成$targetName，" +
+                                    "只输出译文，不要回答、不要解释、不要闲聊。",
+                            )
+                            .put("voice", "longanqian_v3.1")
+                            .put("turn_detection", JSONObject().put("type", "server_vad"))
+                            .put("output_audio", JSONObject().put("language", target))
+                    } else {
+                        JSONObject()
+                            .put("output_modalities", JSONArray().put("text").put("audio"))
+                            .put("translation", JSONObject().put("language", target))
+                    }
+                    val update = JSONObject()
+                        .put("type", "session.update")
+                        .put("session", session)
+                        .toString()
+                    if (!webSocket.send(update)) {
+                        fail(AppStrings.get(R.string.client_error_send_setup))
+                    }
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (isStale(webSocket)) return
+                    handleQwenMessage(text)
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    if (isStale(webSocket)) return
+                    handleQwenMessage(bytes.utf8())
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (isStale(webSocket)) return
+                    if (intentionalClose.get()) return
+                    val body = runCatching { response?.body?.string() }.getOrNull()
+                    val code = response?.code
+                    val msg = buildString {
+                        append(t.message ?: t.javaClass.simpleName)
+                        if (code != null) append(" (HTTP $code)")
+                        if (!body.isNullOrBlank()) append(" · $body")
+                    }
+                    Log.e(TAG, "Qwen WebSocket failure: $msg", t)
+                    fail(msg)
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    if (isStale(webSocket)) return
+                    Log.i(TAG, "Qwen WebSocket closing: $code $reason")
+                    setupComplete.set(false)
+                    if (!intentionalClose.get() && !connectionWasReady.get()) {
+                        fail(
+                            AppStrings.get(
+                                R.string.client_error_closed_before_setup,
+                                code,
+                                reason.ifBlank { "(no reason)" },
+                            ),
+                        )
+                    }
+                    webSocket.close(code, reason)
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (isStale(webSocket)) return
+                    Log.i(TAG, "Qwen WebSocket closed: $code $reason")
+                    if (intentionalClose.get()) {
+                        _connectionState.value = ConnectionState.Idle
+                        return
+                    }
+                    if (!connectionWasReady.get() && _connectionState.value !is ConnectionState.Failed) {
+                        fail(
+                            AppStrings.get(
+                                R.string.client_error_closed,
+                                code,
+                                reason.ifBlank { "(no reason)" },
+                            ),
+                        )
+                    } else if (_connectionState.value !is ConnectionState.Failed) {
+                        _connectionState.value = ConnectionState.Closed
+                    }
+                }
+            },
+        )
+    }
+
+    private fun qwenTargetName(code: String): String = when (code) {
+        "zh" -> "中文"
+        "en" -> "英语"
+        "ja" -> "日语"
+        "ko" -> "韩语"
+        "de" -> "德语"
+        "fr" -> "法语"
+        "es" -> "西班牙语"
+        "pt" -> "葡萄牙语"
+        "ru" -> "俄语"
+        "ar" -> "阿拉伯语"
+        else -> code
+    }
+
+    private fun handleQwenMessage(text: String) {
+        if (text.isBlank()) return
+        Log.d(TAG, "← qwen ${text.take(500)}")
+        try {
+            val root = JSONObject(text)
+            when (root.optString("type")) {
+                "session.updated" -> {
+                    completeSetup()
+                    _connectionState.value = ConnectionState.Ready
+                    if (!_events.tryEmit(LiveEvent.SetupComplete)) {
+                        scope.launch { _events.emit(LiveEvent.SetupComplete) }
+                    }
+                }
+                "session.created" -> emitDebug("通义会话已创建")
+                "conversation.item.input_audio_transcription.delta" -> {
+                    val d = root.optString("delta")
+                    if (d.isNotBlank()) emitEvent(LiveEvent.InputTranscript(d))
+                }
+                "response.audio_transcript.delta" -> {
+                    val d = root.optString("delta")
+                    if (d.isNotBlank()) emitEvent(LiveEvent.OutputTranscript(d))
+                }
+                "response.text.delta" -> {
+                    val d = root.optString("delta")
+                    if (d.isNotBlank()) emitEvent(LiveEvent.OutputTranscript(d))
+                }
+                "response.audio.delta" -> {
+                    val d = root.optString("delta")
+                    if (d.isNotBlank()) {
+                        val bytes = Base64.decode(d, Base64.DEFAULT)
+                        if (bytes.isNotEmpty()) {
+                            emitEvent(LiveEvent.AudioChunk(bytes, "audio/pcm;rate=24000"))
+                        }
+                    }
+                }
+                "session.finished" -> {
+                    if (_connectionState.value !is ConnectionState.Failed) {
+                        _connectionState.value = ConnectionState.Closed
+                    }
+                }
+                "error" -> {
+                    val err = root.optJSONObject("error")
+                    val message = err?.optString("message")?.takeIf { it.isNotBlank() }
+                        ?: root.optString("message").takeIf { it.isNotBlank() }
+                        ?: root.toString()
+                    fail(message)
+                }
+                else -> emitDebug("通义事件: ${root.optString("type")}")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse Qwen message: ${e.message}")
+            emitDebug("解析通义消息失败: ${e.message}")
+        }
+    }
+
+    /**
      * Settings "连接测试".
      *
      * Important: do NOT wait only on SharedFlow events — setupComplete can arrive
@@ -326,6 +821,14 @@ class LiveTranslateClient {
     }
 
     private fun sendAudio(ws: WebSocket, chunk: ByteArray, sampleRate: Int) {
+        if (isDoubao) {
+            sendDoubaoAudio(ws, chunk)
+            return
+        }
+        if (isQwen) {
+            sendQwenAudio(ws, chunk)
+            return
+        }
         val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
         val msg = JSONObject()
             .put(
@@ -344,7 +847,40 @@ class LiveTranslateClient {
         }
     }
 
+    private fun sendDoubaoAudio(ws: WebSocket, chunk: ByteArray) {
+        val sessionId = doubaoSessionId ?: return
+        val msg = AstService.TranslateRequest.newBuilder()
+            .setRequestMeta(Rpcmeta.RequestMeta.newBuilder().setSessionID(sessionId))
+            .setEvent(Events.Type.TaskRequest)
+            .setSourceAudio(AuBase.Audio.newBuilder().setBinaryData(com.google.protobuf.ByteString.copyFrom(chunk)))
+            .build()
+        val ok = ws.send(ByteString.of(*msg.toByteArray()))
+        if (!ok) {
+            Log.w(TAG, "Doubao sendPcm dropped (socket closed or send queue full)")
+        }
+    }
+
+    private fun sendQwenAudio(ws: WebSocket, chunk: ByteArray) {
+        val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
+        val msg = JSONObject()
+            .put("type", "input_audio_buffer.append")
+            .put("audio", b64)
+            .toString()
+        val ok = ws.send(msg)
+        if (!ok) {
+            Log.w(TAG, "Qwen sendPcm dropped (socket closed or send queue full)")
+        }
+    }
+
     fun close() {
+        val ws = webSocket
+        val sessionId = doubaoSessionId
+        if (isDoubao && ws != null && sessionId != null) {
+            runCatching { ws.send(ByteString.of(*buildDoubaoFinish(sessionId))) }
+        }
+        if (isQwen && ws != null && !qwenIsAudioConv) {
+            runCatching { ws.send("""{"type":"session.finish"}""") }
+        }
         closeInternal(intentional = true, notify = true)
         synchronized(pendingLock) { pendingAudio.clear() }
     }
@@ -361,6 +897,10 @@ class LiveTranslateClient {
     private fun closeInternal(intentional: Boolean, notify: Boolean) {
         intentionalClose.set(intentional)
         setupComplete.set(false)
+        isDoubao = false
+        isQwen = false
+        qwenIsAudioConv = false
+        doubaoSessionId = null
         val ws = webSocket
         webSocket = null
         if (ws != null) {
@@ -609,6 +1149,8 @@ class LiveTranslateClient {
             // Invalid, revoked or unauthorized key
             "API_KEY_INVALID", "API key not valid", "invalid api key",
             "UNAUTHENTICATED", "PERMISSION_DENIED",
+            // Generic HTTP / provider auth failures (Doubao and others)
+            "401", "403", "Invalid", "invalid",
         )
 
         /** Failures tied to the API key itself (quota, invalid key): fail over to the next key. */

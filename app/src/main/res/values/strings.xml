@@ -47,6 +47,24 @@
     <string name="settings_subtitle">API, subtitle look, and voice</string>
     <string name="settings_api">API connection</string>
     <string name="settings_api_desc">Default is Google AI Studio Live Translate. Compatible endpoints are supported.</string>
+    <string name="settings_provider">Provider</string>
+    <string name="settings_provider_gemini">Gemini</string>
+    <string name="settings_provider_doubao">Doubao AST</string>
+    <string name="settings_provider_qwen">Qwen Realtime</string>
+    <string name="settings_qwen_workspace">WorkspaceId</string>
+    <string name="settings_qwen_target">Target language</string>
+    <string name="settings_qwen_fixed">Qwen endpoint is generated from the WorkspaceId; model qwen3.8-livetranslate-flash-realtime; source language is auto-detected.</string>
+    <string name="settings_qwen_hint">Enter the DashScope key in the API Key field above. Get the WorkspaceId from the Bailian console business workspace.</string>
+    <string name="settings_provider_qwen_audio">Qwen Chat (experimental)</string>
+    <string name="settings_qwen_audio_model">Chat model</string>
+    <string name="settings_qwen_audio_fixed">Qwen Chat is a general speech model that translates via prompt; the endpoint is generated from the WorkspaceId.</string>
+    <string name="settings_qwen_audio_hint">Experimental: translation quality/continuity may be worse than Qwen Realtime. Flash is cheapest; Plus has better quality.</string>
+    <string name="settings_doubao_source">Source language code</string>
+    <string name="settings_doubao_target">Target language code</string>
+    <string name="settings_doubao_voice">Voice (speaker_id, empty = clone)</string>
+    <string name="settings_doubao_appid">App ID (optional, legacy console)</string>
+    <string name="settings_doubao_hint">Enter the Doubao API key in the API Key field above (new console = X-Api-Key). Resource ID is fixed to volc.service_type.10053.</string>
+    <string name="settings_doubao_fixed">Doubao endpoint is fixed: wss://openspeech.bytedance.com/api/v4/ast/v2/translate; no model ID needed (resource ID = volc.service_type.10053).</string>
     <string name="settings_endpoint">API endpoint</string>
     <string name="settings_api_key">API Key</string>
     <string name="settings_api_key_n">API Key %1$d</string>

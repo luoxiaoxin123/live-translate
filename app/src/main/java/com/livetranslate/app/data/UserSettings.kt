@@ -19,6 +19,14 @@ data class UserSettings(
     val overlayWidthDp: Int = Defaults.OVERLAY_WIDTH_DP,
     val overlayHeightDp: Int = Defaults.OVERLAY_HEIGHT_DP,
     val audioSourceMode: AudioSourceMode = Defaults.AUDIO_SOURCE,
+    val translationProvider: TranslationProvider = Defaults.PROVIDER,
+    val doubaoSourceLanguage: String = Defaults.DOUBAO_SOURCE_LANGUAGE,
+    val doubaoTargetLanguage: String = Defaults.DOUBAO_TARGET_LANGUAGE,
+    val doubaoVoice: String = Defaults.DOUBAO_VOICE,
+    val doubaoAppId: String = Defaults.DOUBAO_APP_ID,
+    val qwenWorkspaceId: String = Defaults.QWEN_WORKSPACE_ID,
+    val qwenTargetLanguage: String = Defaults.QWEN_TARGET_LANGUAGE,
+    val qwenAudioModel: String = Defaults.QWEN_AUDIO_MODEL_FLASH,
 ) {
     object Defaults {
         const val ENDPOINT =
@@ -35,5 +43,18 @@ data class UserSettings(
         const val OVERLAY_WIDTH_DP = 360
         const val OVERLAY_HEIGHT_DP = 120
         val AUDIO_SOURCE: AudioSourceMode = AudioSourceMode.MEDIA
+
+        val PROVIDER: TranslationProvider = TranslationProvider.GEMINI
+        const val DOUBAO_ENDPOINT = "wss://openspeech.bytedance.com/api/v4/ast/v2/translate"
+        const val DOUBAO_RESOURCE_ID = "volc.service_type.10053"
+        const val DOUBAO_SOURCE_LANGUAGE = "en"
+        const val DOUBAO_TARGET_LANGUAGE = "zh"
+        const val DOUBAO_VOICE = "zh_female_vv_uranus_bigtts"
+        const val DOUBAO_APP_ID = ""
+        const val QWEN_WORKSPACE_ID = ""
+        const val QWEN_TARGET_LANGUAGE = "zh"
+        const val QWEN_MODEL_ID = "qwen3.8-livetranslate-flash-realtime"
+        const val QWEN_AUDIO_MODEL_FLASH = "qwen-audio-3.1-realtime-flash"
+        const val QWEN_AUDIO_MODEL_PLUS = "qwen-audio-3.1-realtime-plus"
     }
 }

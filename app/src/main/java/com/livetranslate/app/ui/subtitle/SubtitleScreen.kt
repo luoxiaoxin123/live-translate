@@ -37,6 +37,7 @@ import com.livetranslate.app.R
 import com.livetranslate.app.data.AudioSourceMode
 import com.livetranslate.app.data.LanguageOption
 import com.livetranslate.app.data.SupportedLanguages
+import com.livetranslate.app.data.TranslationProvider
 import com.livetranslate.app.data.UserSettings
 import com.livetranslate.app.service.SessionBus
 import com.livetranslate.app.ui.components.PageTitle
@@ -160,26 +161,28 @@ fun SubtitleScreen(
             }
         }
 
-        SmallTitle(
-            text = stringResource(R.string.subtitle_language),
-            modifier = Modifier.padding(horizontal = 24.dp),
-        )
-        SectionCard {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                LanguageChip(
-                    title = stringResource(R.string.subtitle_target),
-                    value = stringResource(SupportedLanguages.labelResOf(settings.targetLanguageCode)),
-                    onClick = { showTargetPicker = true },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = stringResource(R.string.subtitle_target_hint),
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
+        if (settings.translationProvider != TranslationProvider.DOUBAO) {
+            SmallTitle(
+                text = stringResource(R.string.subtitle_language),
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+            SectionCard {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    LanguageChip(
+                        title = stringResource(R.string.subtitle_target),
+                        value = stringResource(SupportedLanguages.labelResOf(settings.targetLanguageCode)),
+                        onClick = { showTargetPicker = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = stringResource(R.string.subtitle_target_hint),
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
             }
         }
 

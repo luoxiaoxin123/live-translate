@@ -8,11 +8,33 @@
 
 Looking for a Windows desktop version? Check out the [Windows version of Live Translate](https://github.com/luoxiaoxin123/live-translate-windows).
 
-**Android & HarmonyOS 7 (API 26)** app for **real-time subtitles** powered by [Google Gemini Live Translate](https://ai.google.dev/gemini-api/docs/live-api/live-translate) (model `gemini-3.5-live-translate-preview`).
+**Android & HarmonyOS 7 (API 26)** app for **real-time subtitles**. The original path is powered by [Google Gemini Live Translate](https://ai.google.dev/gemini-api/docs/live-api/live-translate) (model `gemini-3.5-live-translate-preview`); **this fork also adds Doubao AST 2.0 and Qwen LiveTranslate / Qwen-Audio providers on Android** (see [this fork](#this-fork-multiple-providers-android)).
 
 The app can capture **other apps' playback**, the **microphone**, or both, send audio to the Live Translate API, and show a **draggable semi-transparent floating overlay**. Optional **translated speech** can play in parallel with the original audio. After you stop a session, you can export the source and translation as Markdown.
 
 The **HarmonyOS 7** edition (under `harmony/`) is built natively with **ArkUI**, supports **phones, tablets, and 2-in-1 / PC devices**, and integrates HarmonyOS 7 **Immersive Material** (`ImmersiveMaterial`) frosted glass styling.
+
+---
+
+## This fork: multiple providers (Android)
+
+This is a fork of [luoxiaoxin123/live-translate](https://github.com/luoxiaoxin123/live-translate). The **Android** app keeps the original Google Gemini Live Translate path and adds three more providers, selectable in **Settings → Provider**:
+
+| Provider | Model / resource | Output | Notes |
+|---|---|---|---|
+| Google Gemini | `gemini-3.5-live-translate-preview` | captions + optional translated voice | original path, unchanged |
+| 火山豆包同传 (Doubao AST 2.0) | resource id `volc.service_type.10053` (no model id) | captions + translated voice (16 kHz PCM) | source language selectable; voice: clone / female / male |
+| 通义同传 (Qwen LiveTranslate) | `qwen3.8-livetranslate-flash-realtime` | captions + translated voice (24 kHz PCM) | source auto-detected; target language selectable |
+| 通义对话 (experimental) | `qwen-audio-3.1-realtime-flash` / `plus` | captions + translated voice | general voice-chat model prompted to translate; quality may be lower |
+
+> The **HarmonyOS** edition under `harmony/` is unchanged and still uses Google Gemini only.
+
+### Configure a provider
+
+- **Google Gemini** — Endpoint and model defaults; enter a [Google AI Studio](https://aistudio.google.com/) API key.
+- **豆包同传 (Doubao AST 2.0)** — Provider → 豆包同传. API key = Volcano Engine API key (new console). Endpoint is fixed to `wss://openspeech.bytedance.com/api/v4/ast/v2/translate`, resource id `volc.service_type.10053`. Pick source / target language and voice (clone / female / male). No model id is needed.
+- **通义同传 (Qwen LiveTranslate)** — Provider → 通义同传. API key = Alibaba Cloud Bailian/DashScope key; fill **WorkspaceId** (Bailian workspace id); pick target language. The endpoint is derived from the WorkspaceId.
+- **通义对话 (experimental)** — Provider → 通义对话(实验). Same DashScope key + WorkspaceId; pick model `flash` / `plus` and target language. Translation is driven by a prompt ("translate only, do not answer"); it is a general conversation model, so quality/continuity may be lower than Qwen LiveTranslate.
 
 ---
 
@@ -42,7 +64,7 @@ The **HarmonyOS 7** edition (under `harmony/`) is built natively with **ArkUI**,
 
 - **Android:** Android **10+** (API 29, required for system audio capture)
 - **HarmonyOS:** HarmonyOS **7** (API **26**, phone / tablet / 2-in-1 / PC)
-- A [Google AI Studio](https://aistudio.google.com/) API key
+- A provider API key: [Google AI Studio](https://aistudio.google.com/) (Gemini), Volcano Engine (Doubao AST), or Alibaba Cloud Bailian / DashScope (Qwen)
 
 ### Building from source
 
@@ -71,9 +93,11 @@ The **HarmonyOS 7** edition (under `harmony/`) is built natively with **ArkUI**,
 
 ### 2. Configure API
 
+> For Doubao AST / Qwen providers, see [this fork](#this-fork-multiple-providers-android) above and choose the provider first.
+
 1. Open the app → **Settings**
 2. Enter one or more **API keys** (up to 10; `+` on the last row adds a field, `−` on non-first rows removes one)
-3. Defaults usually need no change:
+3. For Gemini, defaults usually need no change:
    - **Endpoint:**  
      `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`
    - **Model:** `gemini-3.5-live-translate-preview`
@@ -189,7 +213,10 @@ A local `miuix/` directory, if present, is for reference only and is **not** par
 - Some apps / DRM content **block** playback capture → nothing to translate in media mode (try microphone)  
 - Live Translate only accepts a **target language**; source is auto-detected. `echoTargetLanguage` is on so same-language audio (e.g. a Chinese video with Chinese as the target) still produces captions as a single line  
 - Continuous streams do not align sentence-by-sentence; Markdown export is full source + full translation, not line pairs  
-- Preview models and quotas may change; endpoint and model ID are configurable in Settings  
+- Preview models and quotas may change; endpoint and model ID are configurable in Settings
+- Non-Gemini providers are **Android-only** in this fork; the HarmonyOS edition still uses Gemini
+- Doubao AST has **no model id** (fixed resource id); Qwen LiveTranslate requires a Bailian **WorkspaceId**
+- **Qwen-Audio (experimental)** is a general conversation model prompted to translate, not a dedicated simultaneous-interpretation model; expect lower continuity/quality than Qwen LiveTranslate  
 
 ---
 
