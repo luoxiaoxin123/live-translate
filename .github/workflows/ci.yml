@@ -1,5 +1,5 @@
-# Debug APK & HarmonyOS Debug HAP: every branch push, every PR, or Actions → CI → Run workflow.
-# After a run finishes, download LiveTranslate-debug.apk / LiveTranslate-harmony-debug.hap from Artifacts.
+# Debug APK, HarmonyOS Debug HAP & Windows x64 Debug: every branch push, every PR, or Actions → CI → Run workflow.
+# After a run finishes, download LiveTranslate-debug.apk / LiveTranslate-harmony-debug.hap / LiveTranslate-windows-debug from Artifacts.
 name: CI
 
 on:
@@ -226,3 +226,64 @@ jobs:
               echo "> Note: Unsigned HAP (self-sign before installing on a real HarmonyOS device)."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  build-windows:
+    name: Assemble Windows x64 debug
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Unit tests
+        if: github.event_name != 'workflow_dispatch' || inputs.run_tests
+        working-directory: windows
+        run: dotnet test tests/LiveTranslate.Tests/LiveTranslate.Tests.csproj --verbosity minimal
+
+      - name: Build debug app (x64)
+        working-directory: windows
+        run: dotnet build src/LiveTranslate.App/LiveTranslate.App.csproj -c Debug -p:Platform=x64 --verbosity minimal
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Pack debug installer & portable zip
+        working-directory: windows
+        shell: pwsh
+        run: |
+          $sha = (git rev-parse --short HEAD)
+          $slug = ("${{ github.ref_name }}" -replace "[^A-Za-z0-9._-]+", "-").Trim("-")
+          if ([string]::IsNullOrWhiteSpace($slug)) { $slug = "head" }
+          $ver = "0.1.0-debug.$slug.$sha"
+          ./tools/pack.ps1 -Version $ver
+          Rename-Item LiveTranslate-Setup-x64.exe LiveTranslate-Setup-x64-debug.exe
+          Rename-Item LiveTranslate-win-x64.zip LiveTranslate-win-x64-debug.zip
+
+      - name: Upload Windows debug artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiveTranslate-windows-debug
+          path: |
+            windows/LiveTranslate-Setup-x64-debug.exe
+            windows/LiveTranslate-win-x64-debug.zip
+          if-no-files-found: error
+
+      - name: Job summary
+        if: always()
+        shell: pwsh
+        run: |
+          @"
+          ## Windows x64 Debug Package
+
+          - Branch: ``${{ github.ref_name }}``
+          - Commit: ``${{ github.sha }}``
+          - Trigger: ``${{ github.event_name }}``
+
+          Open this run → **Artifacts** → **LiveTranslate-windows-debug** to download ``LiveTranslate-Setup-x64-debug.exe`` and ``LiveTranslate-win-x64-debug.zip``.
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

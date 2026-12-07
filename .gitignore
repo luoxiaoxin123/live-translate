@@ -47,10 +47,23 @@ harmony/oh_modules/
 harmony/*/oh_modules/
 harmony/local.properties
 *.hap
-*.app
+harmony/**/*.app
 *.hsp
 *.har
 *.p12
 *.cer
 *.csr
 *.p7b
+
+# Windows / .NET
+windows/**/bin/
+windows/**/obj/
+windows/publish/
+windows/dist/
+windows/*.user
+windows/.vs/
+windows/.claude/
+windows/*.binlog
+windows/*.zip
+windows/LiveTranslate-Setup-x64*.exe
+windows/LiveTranslate-win-x64/

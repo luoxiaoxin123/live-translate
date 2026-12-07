@@ -6,13 +6,14 @@
 
 [中文文档](README.zh-CN.md)
 
-Looking for a Windows desktop version? Check out the [Windows version of Live Translate](https://github.com/luoxiaoxin123/live-translate-windows).
+**Android, HarmonyOS 7 (API 26) & Windows** unified monorepo for **real-time subtitles** powered by [Google Gemini 4 Live Translate](https://ai.google.dev/gemini-api/docs/live-api/live-translate) (`gemini-4-live-translate`).
 
-**Android & HarmonyOS 7 (API 26)** app for **real-time subtitles** powered by [Google Gemini Live Translate](https://ai.google.dev/gemini-api/docs/live-api/live-translate) (Android: `gemini-4-live-translate`; HarmonyOS 7: `gemini-3.5-live-translate-preview`, pending sync).
+The app can capture **other apps' playback / PC system audio**, the **microphone**, or both, send audio to the Live Translate API, and show a **draggable, resizable, click-through lockable floating overlay**. Optional **translated speech** can play in parallel with the original audio. After you stop a session, you can export the source and translation as Markdown.
 
-The app can capture **other apps' playback**, the **microphone**, or both, send audio to the Live Translate API, and show a **draggable semi-transparent floating overlay**. Optional **translated speech** can play in parallel with the original audio. After you stop a session, you can export the source and translation as Markdown.
-
-The **HarmonyOS 7** edition (under `harmony/`) is built natively with **ArkUI**, supports **phones, tablets, and 2-in-1 / PC devices**, and integrates HarmonyOS 7 **Immersive Material** (`ImmersiveMaterial`) frosted glass styling.
+Each platform is built strictly with its own native UI toolkit and system design language:
+- **Android** (`app/`): Kotlin + Jetpack Compose + **MIUIX**
+- **HarmonyOS 7** (`harmony/`): ArkTS + native **ArkUI** (`HdsTabs`, `ImmersiveMaterial` frosted glass, adaptive layout for phones, tablets, and 2-in-1 / PC devices)
+- **Windows** (`windows/`): .NET 10 + **WinUI 3** (Fluent 2; formerly maintained at `luoxiaoxin123/live-translate-windows`, now merged here with full git history)
 
 ---
 
@@ -20,18 +21,18 @@ The **HarmonyOS 7** edition (under `harmony/`) is built natively with **ArkUI**,
 
 | Area | Description |
 |------|-------------|
-| **Platforms** | **Android 10+** (Jetpack Compose + MIUIX) and **HarmonyOS 7 / API 26** (native ArkUI + `HdsTabs` + `ImmersiveMaterial`, adaptive layout for `phone` / `tablet` / `2in1`) |
-| **Subtitles tab** | Searchable target language (remembered; source is auto-detected), prompt & glossary with one-tap saved presets *(Android)*, audio source, start / stop, status and preview |
+| **Platforms** | **Android 10+** (Jetpack Compose + MIUIX), **HarmonyOS 7 / API 26** (native ArkUI + `HdsTabs` + `ImmersiveMaterial`), and **Windows 10 2004+ / 11** (.NET 10 + WinUI 3) |
+| **Subtitles tab** | Target language (78 official languages; source is auto-detected; remembered), plain-text **prompt & glossary** with **up to 20 one-tap saved presets** on all 3 platforms, audio source, start / stop, status and preview |
 | **Audio source** | Media / microphone / media+mic (remembered; mic-only skips playback-capture permission) |
-| **Floating overlay** | Over other apps (`WindowManager` on Android; `WindowType.TYPE_FLOAT` + optional HarmonyOS 7 **Immersive Glass** on HarmonyOS); top control strip (move + lock + close) shows for 5s then tucks away — tap the captions to bring it back; lock enables click-through while keeping the closed-lock icon tappable to unlock; corner arc handle resizes the box (font size unchanged) |
+| **Floating overlay** | Over other apps on all 3 platforms (`WindowManager` on Android; `WindowType.TYPE_FLOAT` + optional HarmonyOS 7 **Immersive Glass**; borderless always-on-top no-activate WinUI 3 window on Windows); auto-hiding top control strip (move + lock + close); **click-through lock** with companion unlock padlock button on all 3 platforms; corner arc handle resizes the box (font size unchanged); **0%–100%** background opacity |
 | **Display modes** | Translation only, or bilingual (source + translation with a divider). If the audio is already in the target language, the overlay collapses to a single line |
-| **Auto-scroll** | Separate panes for source / translation; **scrolls one line only when a line wraps** (Android) / smoothly tracks the latest lines (HarmonyOS). Display text is split after sentence-ending punctuation once a line is long enough, so the stream stays readable |
-| **Audio capture** | Android: `MediaProjection` + `AudioPlaybackCapture` / `AudioRecord` → 16 kHz PCM<br>HarmonyOS: `AudioCapturer` (`SOURCE_TYPE_PLAYBACK_CAPTURE` + `requestPlaybackCaptureStart` / `SOURCE_TYPE_MIC`) → 16 kHz PCM |
-| **Live API** | WebSocket + `translationConfig`, aligned with the official Live Translate docs. Sliding-window context compression + session resumption with auto-reconnect, so long sessions survive the server's ~10-minute connection cap |
-| **Translated voice** | Off by default; plays in parallel without pausing the video; volume up to **200%** (digital gain). Android supports default instant speaker matching or picking from Google's **2,000+ prebuilt voice library** (`GET /v1beta/voices?type=prebuilt`) with on-demand cached audition via `gemini-4-live` |
+| **Auto-scroll** | Separate panes for source / translation; **scrolls one line only when a line wraps** (Android & Windows) / smoothly tracks the latest lines (HarmonyOS). Display text is split after sentence-ending punctuation once a line is long enough |
+| **Audio capture** | Android: `MediaProjection` + `AudioPlaybackCapture` / `AudioRecord` → 16 kHz PCM<br>HarmonyOS: `AudioCapturer` (`SOURCE_TYPE_PLAYBACK_CAPTURE` / `SOURCE_TYPE_MIC`) → 16 kHz PCM<br>Windows: WASAPI **process-exclude loopback** (auto-excludes app's own voice; falls back to classic loopback) / microphone → 16 kHz PCM |
+| **Live API** | `gemini-4-live-translate` WebSocket + `translationConfig` + optional `systemInstruction` & `speechConfig`. Sliding-window context compression + session resumption with auto-reconnect across Google's ~10-minute connection cap |
+| **Translated voice** | Off by default; plays in parallel without pausing video; volume up to **200%** (digital gain). All 3 platforms support default instant speaker matching or picking from Google's **2,000+ prebuilt voice library** (`GET /v1beta/voices?type=prebuilt`, 24h cache + 30 featured studio voices offline) with on-demand cached audition via `gemini-4-live` |
 | **Multiple API keys** | Up to 10 keys; one key is used until it fails (e.g. invalid or out of quota), then the next takes over; connection test checks every key |
-| **Export** | After stop, export this session as Markdown (Android: saved to Downloads; HarmonyOS: saved via system `DocumentViewPicker`) |
-| **Settings** | Endpoint / keys / model, connection test, font size, background opacity, HarmonyOS immersive glass toggle, permissions, about & update check |
+| **Export** | After stop, export this session as Markdown (Android & Windows: saved to Downloads; HarmonyOS: saved via system `DocumentViewPicker`) |
+| **Settings** | Endpoint / keys / model, connection test, font size, background opacity (**0%–100%**), HarmonyOS immersive glass toggle, voice preset picker & preview, permissions, about & update check |
 | **Language** | Follows the system: Chinese device language → Chinese UI; otherwise → English |
 
 ---
@@ -42,6 +43,7 @@ The **HarmonyOS 7** edition (under `harmony/`) is built natively with **ArkUI**,
 
 - **Android:** Android **10+** (API 29, required for system audio capture)
 - **HarmonyOS:** HarmonyOS **7** (API **26**, phone / tablet / 2-in-1 / PC)
+- **Windows:** Windows **10 2004** (build 19041) or later (x64; Windows 11 recommended; no .NET runtime install required for release packages)
 - A [Google AI Studio](https://aistudio.google.com/) API key
 
 ### Building from source
@@ -56,6 +58,10 @@ The **HarmonyOS 7** edition (under `harmony/`) is built natively with **ArkUI**,
 - HarmonyOS SDK / Command Line Tools **26.0.0** (API **26**)
 - DevEco Studio or command-line `hvigorw` + `ohpm`
 
+**Windows:**
+- [.NET 10 SDK](https://dotnet.microsoft.com/download) (no Visual Studio needed)
+- Optional for installer packaging: [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`)
+
 ---
 
 ## Install & use
@@ -65,9 +71,11 @@ The **HarmonyOS 7** edition (under `harmony/`) is built natively with **ArkUI**,
 - Download a release build from [GitHub Releases](../../releases) when available:
   - **Android:** `LiveTranslate-<version>.apk`
   - **HarmonyOS:** `LiveTranslate-<version>-harmony.hap` (or `LiveTranslate-<version>-harmony-unsigned.hap` when signing secrets are not configured in CI)
+  - **Windows:** `LiveTranslate-<version>-Setup-x64.exe` (per-user installer, no admin needed) or `LiveTranslate-<version>-win-x64.zip` (portable)
 - **Android upgrade note:** Releases up to and including **v0.4.2** were signed with a per-build debug keystore, so they can't be upgraded in place: uninstall the old version once before installing a newer release — after that, every new release installs straight over the previous one
+- **Windows migration note:** Users upgrading from the former standalone `live-translate-windows` repository (`v0.2.3` and earlier) can install directly over the existing version — settings and DPAPI-encrypted API keys under `%LocalAppData%\LiveTranslate\` are preserved, and `gemini-3.5-live-translate-preview` migrates automatically once to `gemini-4-live-translate`
 - **HarmonyOS signing note:** Unsigned `.hap` builds need to be self-signed (via DevEco Studio or `hap-sign-tool`) before sideloading onto a real HarmonyOS device; GitHub Actions automatically signs HAP builds when `HARMONY_SIGNING_*` / `HARMONY_KEY_*` secrets are configured
-- Or download debug artifacts from GitHub Actions (`LiveTranslate-debug.apk` / `LiveTranslate-harmony-debug.hap`), or build locally (see [Build](#build))
+- Or download debug artifacts from GitHub Actions (`LiveTranslate-debug.apk` / `LiveTranslate-harmony-debug.hap` / `LiveTranslate-windows-debug`), or build locally (see [Build](#build))
 
 ### 2. Configure API
 
@@ -76,7 +84,7 @@ The **HarmonyOS 7** edition (under `harmony/`) is built natively with **ArkUI**,
 3. Defaults usually need no change:
    - **Endpoint:**  
      `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`
-   - **Model:** `gemini-4-live-translate` on Android (existing `gemini-3.5-live-translate-preview` installs migrate automatically once); `gemini-3.5-live-translate-preview` on HarmonyOS 7
+   - **Model:** `gemini-4-live-translate` on all 3 platforms (existing `gemini-3.5-live-translate-preview` installs migrate automatically once; custom IDs are preserved)
 4. Tap **Save and test connection** (tests every filled-in key)
 
 ### 3. Start subtitles
@@ -98,15 +106,15 @@ After you stop, if there is content, use **Export this session as Markdown** on 
 - Drag the **thin top bar** to move  
 - Tap the **lock icon** next to `×` to lock the overlay for click-through; tap the closed lock icon again to unlock  
 - Drag the **corner handle** to resize (font size unchanged)  
-- In Settings: font size, background opacity, bilingual toggle, HarmonyOS 7 **Immersive glass** toggle, reset appearance  
+- In Settings: font size, background opacity (**0%–100%**), bilingual toggle, HarmonyOS 7 **Immersive glass** toggle, reset appearance  
 - Optionally enable **Play translated voice**; volume can go past 100% to sit above the original track  
-- On Android, **Settings → Translated voice → Voice preset** lets you switch from default instant voice matching to any fixed `prebuilt` voice and audition it before starting  
+- Under **Settings → Translated voice → Voice preset**, switch from default instant voice matching to any fixed `prebuilt` voice and audition it on all 3 platforms before starting  
 
 ---
 
 ## Writing effective translation prompts
 
-> Android supports custom translation prompts (`setup.systemInstruction`) and reusable **prompt presets** right on the **Subtitles** tab.
+> All 3 platforms (Android, HarmonyOS 7, and Windows) support custom translation prompts (`setup.systemInstruction`) and reusable **prompt presets** right on the **Subtitles** tab.
 
 Gemini Live Translate does **not** expose a dedicated key-value glossary field in `translationConfig`; Google expects terminology, tone, and context guidance to be written in plain text inside `systemInstruction` ([official guide](https://ai.google.dev/gemini-api/docs/live-api/live-translate#system-instructions)).
 
@@ -205,6 +213,20 @@ harmony/entry/build/default/outputs/default/entry-default-unsigned.hap
 
 Or open the **`harmony/`** directory in DevEco Studio → Sync → Run (with automatic signing configured for your device).
 
+### Windows
+
+```powershell
+cd windows
+dotnet test tests/LiveTranslate.Tests/LiveTranslate.Tests.csproj
+dotnet build src/LiveTranslate.App/LiveTranslate.App.csproj -c Debug -p:Platform=x64
+
+# Run
+.\src\LiveTranslate.App\bin\x64\Debug\net10.0-windows10.0.26100.0\win-x64\LiveTranslate.exe
+
+# Package installer + portable zip (requires Inno Setup 6)
+pwsh -File tools\pack.ps1 -Version 0.5.0
+```
+
 ---
 
 ## Project structure
@@ -226,10 +248,16 @@ harmony/entry/src/main/ets/                    # HarmonyOS 7 (ArkTS + native Ark
   service/      # Session manager & continuous background task keep-alive
   overlay/      # Global floating window (TYPE_FLOAT) controller & shared state
   audio/        # Playback capture, mic, resampler, PCM mixer & translated audio player
-  live/         # Live Translate WebSocket client & reconnect audio buffer
-  data/         # Preferences settings & AssetStoreKit multi API key storage
+  live/         # Live Translate WS client, Voices catalog & gemini-4-live preview player
+  data/         # Preferences settings, PromptPreset & AssetStoreKit multi API key storage
   update/       # GitHub Release update checker
   util/         # Transcript buffer, line breaker, Markdown export, strings
+
+windows/                                       # Windows (.NET 10 + WinUI 3)
+  src/LiveTranslate.Core/    # UI-free logic: WASAPI capture, Live/Voices/Preview clients, DPAPI keys, overlay lock policy
+  src/LiveTranslate.App/     # WinUI 3 views, prompt/voice dialogs, click-through overlay + unlock window, ViewModels
+  tests/LiveTranslate.Tests/ # xUnit unit tests
+  tools/                     # pack.ps1, Inno Setup script (setup.iss), portable launcher
 ```
 
 A local `miuix/` directory, if present, is for reference only and is **not** part of the default build (listed in `.gitignore`). The Android app depends on MIUIX from **Maven Central**.
@@ -238,7 +266,7 @@ A local `miuix/` directory, if present, is for reference only and is **not** par
 
 ## Privacy
 
-- API keys stay on device (Android: `EncryptedSharedPreferences` when available; HarmonyOS: `AssetStoreKit` when available, with private `Preferences` fallback)  
+- API keys stay on device (Android: `EncryptedSharedPreferences` when available; HarmonyOS: `AssetStoreKit` with private `Preferences` fallback; Windows: DPAPI `CurrentUser` encryption under `%LocalAppData%\LiveTranslate\`)  
 - Audio is sent only to the **endpoint you configure** (default: Google AI Studio Live API)  
 - This project has **no** backend that collects keys or audio  
 - Do not commit `local.properties`, secrets, or signing keys (`.keystore`, `.jks`, `.p12`, `.cer`, `.p7b`)  
@@ -256,7 +284,7 @@ A local `miuix/` directory, if present, is for reference only and is **not** par
 
 ## Third-party
 
-See [NOTICE](NOTICE). Primary Android UI dependency: [MIUIX](https://github.com/compose-miuix-ui/miuix) (Apache-2.0). HarmonyOS UI uses native ArkUI and HarmonyOS `UIDesignKit`.
+See [NOTICE](NOTICE). Android UI: [MIUIX](https://github.com/compose-miuix-ui/miuix) (Apache-2.0). HarmonyOS UI: native ArkUI & `UIDesignKit`. Windows UI: WinUI 3 (`WindowsAppSDK`), `WinUIEx`, `CommunityToolkit.Mvvm`, and `NAudio`.
 
 Live Translate documentation:  
 https://ai.google.dev/gemini-api/docs/live-api/live-translate
