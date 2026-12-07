@@ -2,6 +2,7 @@ import { webSocket } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { GeminiEndpoint } from './GeminiEndpoint';
 import { PendingAudioBuffer } from './PendingAudioBuffer';
 import { AppStrings } from '../util/AppStrings';
 
@@ -23,6 +24,8 @@ export class SessionConfig {
   targetLanguageCode: string;
   echoTargetLanguage: boolean;
   resumptionHandle: string | null;
+  systemInstruction: string;
+  voiceName: string;
 
   constructor(
     endpoint: string,
@@ -30,7 +33,9 @@ export class SessionConfig {
     modelId: string,
     targetLanguageCode: string,
     echoTargetLanguage: boolean = true,
-    resumptionHandle: string | null = null
+    resumptionHandle: string | null = null,
+    systemInstruction: string = '',
+    voiceName: string = ''
   ) {
     this.endpoint = endpoint;
     this.apiKey = apiKey;
@@ -38,6 +43,8 @@ export class SessionConfig {
     this.targetLanguageCode = targetLanguageCode;
     this.echoTargetLanguage = echoTargetLanguage;
     this.resumptionHandle = resumptionHandle;
+    this.systemInstruction = systemInstruction;
+    this.voiceName = voiceName;
   }
 }
 
@@ -61,6 +68,26 @@ export interface LiveClientCallbacks {
   onError?: (message: string) => void;
 }
 
+interface PrebuiltVoiceConfigPayload {
+  voiceName: string;
+}
+
+interface VoiceConfigPayload {
+  prebuiltVoiceConfig: PrebuiltVoiceConfigPayload;
+}
+
+interface SpeechConfigPayload {
+  voiceConfig: VoiceConfigPayload;
+}
+
+interface SystemInstructionPartPayload {
+  text: string;
+}
+
+interface SystemInstructionPayload {
+  parts: Array<SystemInstructionPartPayload>;
+}
+
 interface TranslationConfigPayload {
   targetLanguageCode: string;
   echoTargetLanguage: boolean;
@@ -69,6 +96,7 @@ interface TranslationConfigPayload {
 interface GenerationConfigPayload {
   responseModalities: Array<string>;
   translationConfig: TranslationConfigPayload;
+  speechConfig?: SpeechConfigPayload;
 }
 
 interface EmptyObjectPayload {}
@@ -88,6 +116,7 @@ interface SetupBodyPayload {
   outputAudioTranscription: EmptyObjectPayload;
   sessionResumption: ResumptionPayload;
   contextWindowCompression: ContextCompressionPayload;
+  systemInstruction?: SystemInstructionPayload;
 }
 
 interface SetupEnvelopePayload {
@@ -237,8 +266,8 @@ export class LiveTranslateClient {
       return;
     }
 
-    const url = this.buildUrl(config.endpoint, key);
-    hilog.info(DOMAIN, TAG, 'Connecting: %{public}s', this.redactUrl(url));
+    const url = GeminiEndpoint.buildWebSocketUrl(config.endpoint, key);
+    hilog.info(DOMAIN, TAG, 'Connecting: %{public}s', GeminiEndpoint.redactUrl(url));
 
     const socket = webSocket.createWebSocket();
     const mySeq = ++this.socketSeq;
@@ -253,7 +282,16 @@ export class LiveTranslateClient {
         return;
       }
       const setupPayload = this.buildSetupMessage(config);
-      hilog.info(DOMAIN, TAG, 'WebSocket open, sending setup');
+      const promptLen = config.systemInstruction.trim().length;
+      const voice = config.voiceName.trim();
+      hilog.info(
+        DOMAIN,
+        TAG,
+        'WebSocket open, sending setup (target=%{public}s, voice=%{public}s, promptChars=%{public}d)',
+        config.targetLanguageCode,
+        voice.length > 0 ? voice : 'default',
+        promptLen
+      );
       socket.send(setupPayload, (sendErr: BusinessError, _ok: boolean) => {
         if (this.isStale(mySeq)) {
           return;
@@ -558,23 +596,43 @@ export class LiveTranslateClient {
       ? { handle: config.resumptionHandle }
       : {};
 
-    const envelope: SetupEnvelopePayload = {
-      setup: {
-        model: `models/${model}`,
-        generationConfig: {
-          responseModalities: ['AUDIO'],
-          translationConfig: {
-            targetLanguageCode: target,
-            echoTargetLanguage: config.echoTargetLanguage
-          }
-        },
-        inputAudioTranscription: {},
-        outputAudioTranscription: {},
-        sessionResumption: resumption,
-        contextWindowCompression: {
-          slidingWindow: {}
-        }
+    const genConfig: GenerationConfigPayload = {
+      responseModalities: ['AUDIO'],
+      translationConfig: {
+        targetLanguageCode: target,
+        echoTargetLanguage: config.echoTargetLanguage
       }
+    };
+    const voice = config.voiceName.trim();
+    if (voice.length > 0) {
+      genConfig.speechConfig = {
+        voiceConfig: {
+          prebuiltVoiceConfig: {
+            voiceName: voice
+          }
+        }
+      };
+    }
+
+    const setupBody: SetupBodyPayload = {
+      model: `models/${model}`,
+      generationConfig: genConfig,
+      inputAudioTranscription: {},
+      outputAudioTranscription: {},
+      sessionResumption: resumption,
+      contextWindowCompression: {
+        slidingWindow: {}
+      }
+    };
+    const instruction = config.systemInstruction.trim();
+    if (instruction.length > 0) {
+      setupBody.systemInstruction = {
+        parts: [{ text: instruction }]
+      };
+    }
+
+    const envelope: SetupEnvelopePayload = {
+      setup: setupBody
     };
     return JSON.stringify(envelope);
   }
@@ -590,24 +648,5 @@ export class LiveTranslateClient {
       return null;
     }
     return Math.round(sec * 1000);
-  }
-
-  private buildUrl(endpoint: string, apiKey: string): string {
-    let base = endpoint.trim();
-    while (base.startsWith('"') || base.startsWith('\'')) {
-      base = base.substring(1);
-    }
-    while (base.endsWith('"') || base.endsWith('\'')) {
-      base = base.substring(0, base.length - 1);
-    }
-    if (base.indexOf('key=') >= 0) {
-      return base.replace(/([?&]key=)[^&]*/, `$1${apiKey}`);
-    }
-    const sep = base.indexOf('?') >= 0 ? '&' : '?';
-    return `${base}${sep}key=${apiKey}`;
-  }
-
-  private redactUrl(url: string): string {
-    return url.replace(/([?&]key=)[^&]+/, '$1***');
   }
 }

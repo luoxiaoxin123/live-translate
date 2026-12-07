@@ -7,8 +7,9 @@ import {
   hdsMaterial
 } from '@kit.UIDesignKit';
 import { AudioSourceMode } from '../model/AudioSourceMode';
+import { PromptPreset } from '../model/PromptPreset';
 import { LanguageOption, SupportedLanguages } from '../model/SupportedLanguages';
-import { UserSettings } from '../model/UserSettings';
+import { UserSettings, UserSettingsDefaults } from '../model/UserSettings';
 import { SessionStatus, SessionUiState } from '../service/SubtitleSessionManager';
 import { AppStrings } from '../util/AppStrings';
 import { ExportTranslator } from '../util/ExportTranslator';
@@ -21,6 +22,9 @@ export struct SubtitleView {
   @Prop bottomClearanceVp: number = 108;
 
   onTargetLanguage: (code: string) => void = () => {};
+  onSystemInstruction: (text: string) => void = () => {};
+  onSavePromptPreset: (name: string, text: string) => boolean = () => false;
+  onDeletePromptPreset: (id: string) => void = () => {};
   onAudioSource: (mode: AudioSourceMode) => void = () => {};
   onStart: () => void = () => {};
   onStop: () => void = () => {};
@@ -28,6 +32,10 @@ export struct SubtitleView {
 
   @State private showLanguageSheet: boolean = false;
   @State private searchQuery: string = '';
+  @State private showGlossarySheet: boolean = false;
+  @State private promptDraft: string = '';
+  @State private showSavePresetBox: boolean = false;
+  @State private presetNameDraft: string = '';
   @State private exportMessage: string = '';
   @State private exporting: boolean = false;
 
@@ -251,6 +259,353 @@ export struct SubtitleView {
 
   private isWideLayout(): boolean {
     return this.widthBreakpoint >= WidthBreakpoint.WIDTH_MD;
+  }
+
+  private hasActiveInstruction(): boolean {
+    return this.settings.systemInstruction.trim().length > 0;
+  }
+
+  private singleLineInstructionSummary(): string {
+    const collapsed = this.settings.systemInstruction.trim().replace(/\s+/g, ' ');
+    return collapsed.length > 0 ? collapsed : AppStrings.get('subtitle_glossary_empty');
+  }
+
+  private matchedPresetLabel(): string {
+    const matched = PromptPreset.findMatching(this.settings.promptPresets, this.settings.systemInstruction);
+    return matched !== null ? matched.name : AppStrings.get('subtitle_glossary_active');
+  }
+
+  private isPresetActive(preset: PromptPreset): boolean {
+    const current = UserSettings.normalizeSystemInstruction(this.settings.systemInstruction);
+    if (current.length === 0) {
+      return false;
+    }
+    return UserSettings.normalizeSystemInstruction(preset.text) === current;
+  }
+
+  private isPresetMatchingDraft(preset: PromptPreset): boolean {
+    const current = UserSettings.normalizeSystemInstruction(this.promptDraft);
+    if (current.length === 0) {
+      return false;
+    }
+    return UserSettings.normalizeSystemInstruction(preset.text) === current;
+  }
+
+  private openGlossarySheet(): void {
+    this.promptDraft = this.settings.systemInstruction;
+    this.showSavePresetBox = false;
+    const matched = PromptPreset.findMatching(this.settings.promptPresets, this.settings.systemInstruction);
+    this.presetNameDraft = matched !== null ? matched.name : '';
+    this.showGlossarySheet = true;
+  }
+
+  private normalizedPresetNameDraft(): string {
+    return PromptPreset.normalizeName(this.presetNameDraft);
+  }
+
+  private isPresetOverwrite(): boolean {
+    return PromptPreset.hasName(this.settings.promptPresets, this.presetNameDraft);
+  }
+
+  private isPresetLimitBlocked(): boolean {
+    return this.settings.promptPresets.length >= PromptPreset.MAX_PRESETS && !this.isPresetOverwrite();
+  }
+
+  private canCommitPreset(): boolean {
+    return this.promptDraft.trim().length > 0 &&
+      this.normalizedPresetNameDraft().length > 0 &&
+      !this.isPresetLimitBlocked();
+  }
+
+  private confirmDeletePreset(preset: PromptPreset): void {
+    try {
+      this.getUIContext().showAlertDialog({
+        title: AppStrings.get('prompt_preset_delete_title'),
+        message: AppStrings.format('prompt_preset_delete_summary', preset.name),
+        autoCancel: true,
+        primaryButton: {
+          value: AppStrings.get('action_cancel'),
+          action: () => {}
+        },
+        secondaryButton: {
+          value: AppStrings.get('action_delete'),
+          fontColor: $r('sys.color.warning'),
+          action: () => {
+            this.onDeletePromptPreset(preset.id);
+          }
+        }
+      });
+    } catch (_err) {
+      this.onDeletePromptPreset(preset.id);
+    }
+  }
+
+  private glossarySheetOptions(): SheetOptions {
+    if (this.isWideLayout()) {
+      return {
+        preferType: SheetType.CENTER,
+        width: 500,
+        height: 600,
+        dragBar: false,
+        showClose: true,
+        blurStyle: BlurStyle.COMPONENT_ULTRA_THICK,
+        title: {
+          title: $r('app.string.subtitle_glossary_sheet_title')
+        }
+      };
+    }
+    return {
+      preferType: SheetType.BOTTOM,
+      detents: [SheetSize.LARGE, SheetSize.MEDIUM],
+      dragBar: true,
+      showClose: true,
+      blurStyle: BlurStyle.COMPONENT_ULTRA_THICK,
+      title: {
+        title: $r('app.string.subtitle_glossary_sheet_title')
+      }
+    };
+  }
+
+  @Builder
+  private buildGlossarySheet() {
+    Column({ space: 12 }) {
+      Scroll() {
+        Column({ space: 12 }) {
+          Text($r('app.string.subtitle_glossary_desc'))
+            .width('100%')
+            .fontSize($r('sys.float.Body_S'))
+            .lineHeight(19)
+            .fontColor($r('sys.color.font_secondary'))
+
+          if (this.isRunning()) {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.info_circle'))
+                .fontSize(15)
+                .fontColor([$r('sys.color.brand')])
+              Text($r('app.string.setup_change_next_session_hint'))
+                .layoutWeight(1)
+                .fontSize($r('sys.float.Body_S'))
+                .lineHeight(18)
+                .fontColor($r('sys.color.font_secondary'))
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .borderRadius($r('sys.float.corner_radius_level6'))
+            .backgroundColor($r('app.color.accent_surface'))
+          }
+
+          if (this.settings.promptPresets.length > 0) {
+            Column({ space: 8 }) {
+              Row() {
+                Text(AppStrings.format(
+                  'prompt_presets_header',
+                  this.settings.promptPresets.length,
+                  PromptPreset.MAX_PRESETS
+                ))
+                  .fontSize($r('sys.float.Body_S'))
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_secondary'))
+                Blank()
+                Text($r('app.string.prompt_presets_tap_hint'))
+                  .fontSize($r('sys.float.Caption_M'))
+                  .fontColor($r('sys.color.font_tertiary'))
+              }
+              .width('100%')
+
+              Flex({ wrap: FlexWrap.Wrap }) {
+                ForEach(this.settings.promptPresets, (preset: PromptPreset) => {
+                  Row({ space: 6 }) {
+                    Text(preset.name)
+                      .fontSize($r('sys.float.Caption_M'))
+                      .fontWeight(this.isPresetMatchingDraft(preset) ? FontWeight.Medium : FontWeight.Regular)
+                      .fontColor(
+                        this.isPresetMatchingDraft(preset) ? $r('sys.color.brand') : $r('sys.color.font_primary')
+                      )
+                      .constraintSize({ maxWidth: 160 })
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    SymbolGlyph($r('sys.symbol.xmark'))
+                      .fontSize(11)
+                      .fontColor([
+                        this.isPresetMatchingDraft(preset) ? $r('sys.color.brand') : $r('sys.color.font_tertiary')
+                      ])
+                      .padding(3)
+                      .onClick(() => {
+                        this.confirmDeletePreset(preset);
+                      })
+                  }
+                  .height(32)
+                  .padding({ left: 12, right: 8 })
+                  .margin({ right: 8, bottom: 8 })
+                  .borderRadius(99)
+                  .backgroundColor(
+                    this.isPresetMatchingDraft(preset)
+                      ? $r('app.color.accent_surface')
+                      : $r('sys.color.comp_background_tertiary')
+                  )
+                  .onClick(() => {
+                    this.promptDraft = preset.text;
+                    this.presetNameDraft = preset.name;
+                  })
+                }, (preset: PromptPreset) => `${preset.id}_${preset.name}`)
+              }
+              .width('100%')
+            }
+            .width('100%')
+          }
+
+          Column({ space: 6 }) {
+            TextArea({
+              text: this.promptDraft,
+              placeholder: $r('app.string.subtitle_glossary_placeholder')
+            })
+              .width('100%')
+              .height(168)
+              .maxLength(UserSettingsDefaults.MAX_SYSTEM_INSTRUCTION_CHARS)
+              .fontSize($r('sys.float.Body_M'))
+              .borderRadius($r('sys.float.corner_radius_level8'))
+              .backgroundColor($r('sys.color.comp_background_tertiary'))
+              .onChange((val: string) => {
+                this.promptDraft = val.length > UserSettingsDefaults.MAX_SYSTEM_INSTRUCTION_CHARS
+                  ? val.substring(0, UserSettingsDefaults.MAX_SYSTEM_INSTRUCTION_CHARS)
+                  : val;
+              })
+
+            Row({ space: 8 }) {
+              Text($r('app.string.subtitle_glossary_length_hint'))
+                .layoutWeight(1)
+                .fontSize($r('sys.float.Caption_M'))
+                .fontColor($r('sys.color.font_tertiary'))
+              Text(`${this.promptDraft.trim().length} / ${UserSettingsDefaults.MAX_SYSTEM_INSTRUCTION_CHARS}`)
+                .fontSize($r('sys.float.Caption_M'))
+                .fontColor(
+                  this.promptDraft.trim().length >= UserSettingsDefaults.MAX_SYSTEM_INSTRUCTION_CHARS
+                    ? $r('sys.color.warning')
+                    : $r('sys.color.font_tertiary')
+                )
+            }
+            .width('100%')
+          }
+          .width('100%')
+
+          if (this.showSavePresetBox) {
+            Column({ space: 8 }) {
+              Text($r('app.string.prompt_preset_save_title'))
+                .fontSize($r('sys.float.Body_M'))
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_primary'))
+              Text($r('app.string.prompt_preset_save_summary'))
+                .fontSize($r('sys.float.Caption_M'))
+                .fontColor($r('sys.color.font_secondary'))
+              TextInput({
+                text: this.presetNameDraft,
+                placeholder: $r('app.string.prompt_preset_name_hint')
+              })
+                .width('100%')
+                .height(40)
+                .maxLength(PromptPreset.MAX_NAME_CHARS)
+                .fontSize($r('sys.float.Body_M'))
+                .borderRadius($r('sys.float.corner_radius_level8'))
+                .backgroundColor($r('sys.color.comp_background_list_card'))
+                .onChange((val: string) => {
+                  this.presetNameDraft = val.length > PromptPreset.MAX_NAME_CHARS
+                    ? val.substring(0, PromptPreset.MAX_NAME_CHARS)
+                    : val;
+                })
+              if (this.isPresetOverwrite()) {
+                Text(AppStrings.format('prompt_preset_overwrite_hint', this.normalizedPresetNameDraft()))
+                  .fontSize($r('sys.float.Caption_M'))
+                  .fontColor($r('sys.color.brand'))
+              } else if (this.isPresetLimitBlocked()) {
+                Text(AppStrings.format('prompt_preset_limit_hint', PromptPreset.MAX_PRESETS))
+                  .fontSize($r('sys.float.Caption_M'))
+                  .fontColor($r('sys.color.warning'))
+              }
+              Row({ space: 8 }) {
+                Button($r('app.string.action_cancel'), { type: ButtonType.Capsule, stateEffect: true })
+                  .layoutWeight(1)
+                  .height(36)
+                  .fontSize($r('sys.float.Body_S'))
+                  .buttonStyle(ButtonStyleMode.NORMAL)
+                  .onClick(() => {
+                    this.showSavePresetBox = false;
+                  })
+                Button(
+                  this.isPresetOverwrite()
+                    ? $r('app.string.prompt_preset_update_action')
+                    : $r('app.string.action_save'),
+                  { type: ButtonType.Capsule, stateEffect: true }
+                )
+                  .layoutWeight(1)
+                  .height(36)
+                  .fontSize($r('sys.float.Body_S'))
+                  .buttonStyle(ButtonStyleMode.EMPHASIZED)
+                  .enabled(this.canCommitPreset())
+                  .onClick(() => {
+                    if (this.onSavePromptPreset(this.presetNameDraft, this.promptDraft)) {
+                      this.showSavePresetBox = false;
+                    }
+                  })
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding(12)
+            .borderRadius($r('sys.float.corner_radius_level8'))
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+          }
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 4, bottom: 8 })
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+
+      Row({ space: 8 }) {
+        Button($r('app.string.action_clear'), { type: ButtonType.Capsule, stateEffect: true })
+          .height(40)
+          .padding({ left: 14, right: 14 })
+          .fontSize($r('sys.float.Body_M'))
+          .buttonStyle(ButtonStyleMode.NORMAL)
+          .enabled(this.promptDraft.length > 0)
+          .onClick(() => {
+            this.promptDraft = '';
+            this.showSavePresetBox = false;
+          })
+
+        Button($r('app.string.prompt_preset_save_btn'), { type: ButtonType.Capsule, stateEffect: true })
+          .height(40)
+          .padding({ left: 14, right: 14 })
+          .fontSize($r('sys.float.Body_M'))
+          .buttonStyle(ButtonStyleMode.NORMAL)
+          .enabled(this.promptDraft.trim().length > 0)
+          .onClick(() => {
+            const matched = PromptPreset.findMatching(this.settings.promptPresets, this.promptDraft);
+            if (matched !== null && this.presetNameDraft.trim().length === 0) {
+              this.presetNameDraft = matched.name;
+            }
+            this.showSavePresetBox = !this.showSavePresetBox;
+          })
+
+        Button($r('app.string.action_save'), { type: ButtonType.Capsule, stateEffect: true })
+          .layoutWeight(1)
+          .height(40)
+          .fontSize($r('sys.float.Body_M'))
+          .fontWeight(FontWeight.Medium)
+          .buttonStyle(ButtonStyleMode.EMPHASIZED)
+          .onClick(() => {
+            this.onSystemInstruction(this.promptDraft);
+            this.showGlossarySheet = false;
+          })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 16, top: 4 })
+    }
+    .width('100%')
+    .height('100%')
   }
 
   private languageSheetOptions(): SheetOptions {
@@ -531,6 +886,123 @@ export struct SubtitleView {
           .borderRadius($r('sys.float.corner_radius_level10'))
           .backgroundColor($r('sys.color.comp_background_list_card'))
           .clip(true)
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: this.contentMaxWidth() })
+
+        // ---- Translation Context / Prompt & Glossary Group ----
+        ListItemGroup({
+          header: this.buildSubHeader($r('app.string.subtitle_glossary'))
+        }) {
+          ListItem() {
+            Column() {
+              Row({ space: 12 }) {
+                Column({ space: 2 }) {
+                  Text($r('app.string.subtitle_glossary_row_title'))
+                    .fontSize($r('sys.float.Body_S'))
+                    .fontColor($r('sys.color.font_secondary'))
+                  Text(this.singleLineInstructionSummary())
+                    .width('100%')
+                    .fontSize($r('sys.float.Body_M'))
+                    .fontWeight(this.hasActiveInstruction() ? FontWeight.Medium : FontWeight.Regular)
+                    .fontColor(
+                      this.hasActiveInstruction() ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary')
+                    )
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+
+                if (this.hasActiveInstruction()) {
+                  Text(this.matchedPresetLabel())
+                    .fontSize($r('sys.float.Caption_M'))
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('sys.color.brand'))
+                    .constraintSize({ maxWidth: 112 })
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                    .borderRadius(99)
+                    .backgroundColor($r('app.color.accent_surface'))
+                }
+
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(16)
+                  .fontColor([$r('sys.color.font_tertiary')])
+              }
+              .width('100%')
+              .constraintSize({ minHeight: 56 })
+              .padding({
+                left: $r('sys.float.padding_level8'),
+                right: $r('sys.float.padding_level8'),
+                top: $r('sys.float.padding_level6'),
+                bottom: $r('sys.float.padding_level6')
+              })
+              .interactiveRowStyles()
+              .hoverEffect(HoverEffect.Highlight)
+              .onClick(() => {
+                this.openGlossarySheet();
+              })
+              .bindSheet($$this.showGlossarySheet, this.buildGlossarySheet(), this.glossarySheetOptions())
+
+              if (this.settings.promptPresets.length > 0) {
+                Divider()
+                  .margin({ left: 16, right: 16 })
+                  .strokeWidth(0.5)
+                  .color($r('sys.color.comp_divider'))
+
+                Scroll() {
+                  Row({ space: 8 }) {
+                    Text($r('app.string.prompt_preset_none'))
+                      .fontSize($r('sys.float.Caption_M'))
+                      .fontWeight(!this.hasActiveInstruction() ? FontWeight.Medium : FontWeight.Regular)
+                      .fontColor(
+                        !this.hasActiveInstruction() ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary')
+                      )
+                      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                      .borderRadius(99)
+                      .backgroundColor(
+                        !this.hasActiveInstruction() ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary')
+                      )
+                      .onClick(() => {
+                        this.onSystemInstruction('');
+                      })
+
+                    ForEach(this.settings.promptPresets, (preset: PromptPreset) => {
+                      Text(preset.name)
+                        .fontSize($r('sys.float.Caption_M'))
+                        .fontWeight(this.isPresetActive(preset) ? FontWeight.Medium : FontWeight.Regular)
+                        .fontColor(
+                          this.isPresetActive(preset) ? $r('sys.color.font_on_primary') : $r('sys.color.font_primary')
+                        )
+                        .constraintSize({ maxWidth: 180 })
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                        .borderRadius(99)
+                        .backgroundColor(
+                          this.isPresetActive(preset) ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary')
+                        )
+                        .onClick(() => {
+                          this.onSystemInstruction(preset.text);
+                        })
+                    }, (preset: PromptPreset) => `${preset.id}_${preset.name}`)
+                  }
+                  .padding({ left: 16, right: 16, top: 10, bottom: 12 })
+                }
+                .width('100%')
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .edgeEffect(EdgeEffect.Spring)
+              }
+            }
+            .width('100%')
+            .borderRadius($r('sys.float.corner_radius_level10'))
+            .backgroundColor($r('sys.color.comp_background_list_card'))
+            .clip(true)
+          }
+          .width('100%')
         }
         .width('100%')
         .constraintSize({ maxWidth: this.contentMaxWidth() })

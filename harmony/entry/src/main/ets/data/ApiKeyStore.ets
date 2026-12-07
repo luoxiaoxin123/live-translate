@@ -70,6 +70,19 @@ export class ApiKeyStore {
     return this.cachedKeys[this.activeIndex];
   }
 
+  keysFromActive(): Array<string> {
+    if (this.cachedKeys.length === 0) {
+      return [];
+    }
+    this.clampActiveIndex();
+    const out: Array<string> = [];
+    for (let i = 0; i < this.cachedKeys.length; i++) {
+      const idx = (this.activeIndex + i) % this.cachedKeys.length;
+      out.push(this.cachedKeys[idx]);
+    }
+    return out;
+  }
+
   failoverFrom(failed: string): string | null {
     if (this.cachedKeys.length < 2) {
       return null;

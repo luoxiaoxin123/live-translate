@@ -7,10 +7,11 @@ import {
 } from '@kit.UIDesignKit';
 import { LayoutStorageKeys } from '../entryability/EntryAbility';
 import { AudioSourceMode } from '../model/AudioSourceMode';
+import { PromptPreset } from '../model/PromptPreset';
 import { UserSettings } from '../model/UserSettings';
 import { ApiKeyStore } from '../data/ApiKeyStore';
 import { UserSettingsRepository } from '../data/UserSettingsRepository';
-import { SessionUiState, SubtitleSessionManager } from '../service/SubtitleSessionManager';
+import { SessionStatus, SessionUiState, SubtitleSessionManager } from '../service/SubtitleSessionManager';
 import { AvailableUpdate, UpdateChecker } from '../update/UpdateChecker';
 import { AppStrings } from '../util/AppStrings';
 import { SubtitleView } from '../views/SubtitleView';
@@ -26,6 +27,7 @@ struct Index {
   @State private session: SessionUiState = new SessionUiState();
   @State private appVersion: string = '0.1.0';
   @State private availableUpdate: AvailableUpdate | null = null;
+  @State private stopPreviewTick: number = 0;
 
   private readonly tabsController: HdsTabsController = new HdsTabsController();
   private readonly settingsRepo: UserSettingsRepository = UserSettingsRepository.getInstance();
@@ -81,8 +83,15 @@ struct Index {
   }
 
   private switchToTab(index: number): void {
+    if (this.currentTab === 1 && index !== 1) {
+      this.stopPreviewTick++;
+    }
     this.currentTab = index;
     this.tabsController.changeIndex(index);
+  }
+
+  private isSessionRunning(): boolean {
+    return this.session.status === SessionStatus.RUNNING || this.session.status === SessionStatus.STARTING;
   }
 
   private async handleStartSession(): Promise<void> {
@@ -146,6 +155,27 @@ struct Index {
                 draft.targetLanguageCode = code;
               });
             },
+            onSystemInstruction: (text: string) => {
+              this.settingsRepo.update((draft: UserSettings) => {
+                draft.systemInstruction = UserSettings.normalizeSystemInstruction(text);
+              });
+            },
+            onSavePromptPreset: (name: string, text: string): boolean => {
+              const updated = PromptPreset.upsert(this.settings.promptPresets, name, text);
+              if (updated === null) {
+                return false;
+              }
+              this.settingsRepo.update((draft: UserSettings) => {
+                draft.promptPresets = updated;
+                draft.systemInstruction = UserSettings.normalizeSystemInstruction(text);
+              });
+              return true;
+            },
+            onDeletePromptPreset: (id: string) => {
+              this.settingsRepo.update((draft: UserSettings) => {
+                draft.promptPresets = PromptPreset.remove(draft.promptPresets, id);
+              });
+            },
             onAudioSource: (mode: AudioSourceMode) => {
               this.settingsRepo.update((draft: UserSettings) => {
                 draft.audioSourceMode = mode;
@@ -175,6 +205,8 @@ struct Index {
         TabContent() {
           SettingsView({
             settings: this.settings,
+            sessionRunning: this.isSessionRunning(),
+            stopPreviewTick: this.stopPreviewTick,
             appVersion: this.appVersion,
             widthBreakpoint: this.widthBreakpoint,
             bottomClearanceVp: 108,
@@ -218,6 +250,9 @@ struct Index {
         }
       })
       .onChange((index: number) => {
+        if (this.currentTab === 1 && index !== 1) {
+          this.stopPreviewTick++;
+        }
         this.currentTab = index;
       })
       .width('100%')

@@ -61,10 +61,10 @@ struct SubtitleOverlayPage {
   }
 
   private backdropColor(): string {
-    const clamped = Math.max(0, Math.min(0.95, this.bgAlpha));
-    // When HarmonyOS 7 immersive glass is enabled, tint slightly lighter so the
-    // frosted spatial refraction remains visible without sacrificing contrast.
-    const effective = this.immersiveGlass ? clamped * 0.82 : clamped;
+    const clamped = Math.max(0, Math.min(1.0, this.bgAlpha));
+    // At 100% opacity render truly solid without glass dimming.
+    const useGlass = this.immersiveGlass && clamped < 0.995;
+    const effective = useGlass ? clamped * 0.82 : clamped;
     return `rgba(10, 12, 18, ${effective.toFixed(3)})`;
   }
 
@@ -72,11 +72,12 @@ struct SubtitleOverlayPage {
     if (this.bgAlpha < 0.08 && !this.immersiveGlass) {
       return 'rgba(255, 255, 255, 0.0)';
     }
-    return this.immersiveGlass ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.10)';
+    const useGlass = this.immersiveGlass && this.bgAlpha < 0.995;
+    return useGlass ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.10)';
   }
 
   private getOverlayImmersiveMaterial(): uiMaterial.Material | undefined {
-    if (!this.immersiveGlass || this.bgAlpha < 0.05) {
+    if (!this.immersiveGlass || this.bgAlpha < 0.05 || this.bgAlpha >= 0.995) {
       return undefined;
     }
     try {
@@ -94,7 +95,7 @@ struct SubtitleOverlayPage {
   }
 
   private fallbackBackdropBlur(): number {
-    if (!this.immersiveGlass || this.bgAlpha < 0.05) {
+    if (!this.immersiveGlass || this.bgAlpha < 0.05 || this.bgAlpha >= 0.995) {
       return 0;
     }
     try {

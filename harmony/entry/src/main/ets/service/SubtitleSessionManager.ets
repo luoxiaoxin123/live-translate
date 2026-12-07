@@ -77,6 +77,8 @@ export class SubtitleSessionManager {
 
   private currentSettings: UserSettings = new UserSettings();
   private audioSourceMode: AudioSourceMode = AudioSourceMode.MEDIA;
+  private sessionSystemInstruction: string = '';
+  private sessionVoiceName: string = '';
   private unsubscribeSettings: (() => void) | null = null;
 
   private liveClient: LiveTranslateClient | null = null;
@@ -147,6 +149,9 @@ export class SubtitleSessionManager {
 
       this.currentSettings = this.settingsRepo.getSettings();
       this.audioSourceMode = this.currentSettings.audioSourceMode;
+      this.sessionSystemInstruction = UserSettings.normalizeSystemInstruction(this.currentSettings.systemInstruction);
+      const rawVoice = this.currentSettings.voiceName.trim();
+      this.sessionVoiceName = UserSettings.isUnsupportedCustomVoiceId(rawVoice) ? '' : rawVoice;
 
       this.stopping = false;
       this.captureStarted = false;
@@ -408,7 +413,9 @@ export class SubtitleSessionManager {
       this.currentSettings.modelId,
       SupportedLanguages.canonicalOrDefault(this.currentSettings.targetLanguageCode),
       true,
-      handle
+      handle,
+      this.sessionSystemInstruction,
+      this.sessionVoiceName
     ));
   }
 
