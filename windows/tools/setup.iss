@@ -5,7 +5,7 @@
 #define MyAppName "实时翻译"
 #define MyAppNameEn "Live Translate"
 #define MyAppPublisher "luoxiaoxin123"
-#define MyAppURL "https://github.com/luoxiaoxin123/live-translate-windows"
+#define MyAppURL "https://github.com/luoxiaoxin123/live-translate"
 #define MyAppExeName "LiveTranslate.exe"
 
 [Setup]

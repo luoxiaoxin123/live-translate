@@ -1,6 +1,8 @@
 using LiveTranslate.App.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Navigation;
 
 namespace LiveTranslate.App.Views;
 
@@ -19,5 +21,42 @@ public sealed partial class SettingsPage : Page
         {
             if (e.OriginalSource is TextBox or PasswordBox) e.Handled = true;
         };
+    }
+
+    protected override void OnNavigatedTo(NavigationEventArgs e)
+    {
+        base.OnNavigatedTo(e);
+        Vm.RefreshVoiceSummary();
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        Vm.StopVoicePreview();
+    }
+
+    private async void ChooseVoiceButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (XamlRoot is null) return;
+        Vm.IsVoiceDialogOpen = true;
+        Vm.ClearVoicePreviewError();
+        var dialog = new VoicePickerDialog(Vm)
+        {
+            XamlRoot = XamlRoot,
+        };
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        catch (Exception)
+        {
+            // Another ContentDialog is already open on this XamlRoot.
+        }
+        finally
+        {
+            Vm.IsVoiceDialogOpen = false;
+            Vm.StopVoicePreview();
+            Vm.RefreshVoiceSummary();
+        }
     }
 }

@@ -117,7 +117,13 @@ public sealed class LiveTranslateClient : IDisposable
             var url = BuildUrl(config.Endpoint, apiKey);
             await socket.ConnectAsync(new Uri(url), connectTimeout.Token).ConfigureAwait(false);
 
-            var setup = BuildSetupMessage(config.ModelId, config.TargetLanguageCode, config.EchoTargetLanguage, config.ResumptionHandle);
+            var setup = BuildSetupMessage(
+                config.ModelId,
+                config.TargetLanguageCode,
+                config.EchoTargetLanguage,
+                config.ResumptionHandle,
+                config.SystemInstruction,
+                config.VoiceName);
             await socket.SendAsync(Encoding.UTF8.GetBytes(setup), WebSocketMessageType.Text, true, cts.Token).ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -605,7 +611,13 @@ public sealed class LiveTranslateClient : IDisposable
 
     // ---- wire-format builders (public static so tests can pin the exact shapes) ----
 
-    public static string BuildSetupMessage(string modelId, string targetLanguageCode, bool echoTargetLanguage, string? resumptionHandle = null)
+    public static string BuildSetupMessage(
+        string modelId,
+        string targetLanguageCode,
+        bool echoTargetLanguage,
+        string? resumptionHandle = null,
+        string? systemInstruction = null,
+        string? voiceName = null)
     {
         var model = modelId.Trim();
         if (model.StartsWith("models/", StringComparison.OrdinalIgnoreCase))
@@ -614,6 +626,8 @@ public sealed class LiveTranslateClient : IDisposable
         }
 
         var target = string.IsNullOrWhiteSpace(targetLanguageCode) ? "zh-Hans" : targetLanguageCode.Trim();
+        var cleanVoice = voiceName?.Trim() ?? "";
+        var cleanInstruction = systemInstruction?.Trim() ?? "";
 
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
@@ -625,11 +639,31 @@ public sealed class LiveTranslateClient : IDisposable
             writer.WriteStartArray("responseModalities");
             writer.WriteStringValue("AUDIO");
             writer.WriteEndArray();
+            if (cleanVoice.Length > 0)
+            {
+                writer.WriteStartObject("speechConfig");
+                writer.WriteStartObject("voiceConfig");
+                writer.WriteStartObject("prebuiltVoiceConfig");
+                writer.WriteString("voiceName", cleanVoice);
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }
             writer.WriteStartObject("translationConfig");
             writer.WriteString("targetLanguageCode", target);
             writer.WriteBoolean("echoTargetLanguage", echoTargetLanguage);
             writer.WriteEndObject();
             writer.WriteEndObject();
+            if (cleanInstruction.Length > 0)
+            {
+                writer.WriteStartObject("systemInstruction");
+                writer.WriteStartArray("parts");
+                writer.WriteStartObject();
+                writer.WriteString("text", cleanInstruction);
+                writer.WriteEndObject();
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
             writer.WriteStartObject("inputAudioTranscription");
             writer.WriteEndObject();
             writer.WriteStartObject("outputAudioTranscription");
@@ -667,21 +701,11 @@ public sealed class LiveTranslateClient : IDisposable
     }
 
     /// <summary>Appends or replaces the key= query parameter; strips stray quotes/whitespace.</summary>
-    public static string BuildUrl(string endpoint, string apiKey)
-    {
-        var cleaned = endpoint.Trim().Trim('"', '\'');
-        var key = apiKey.Trim();
-        if (Regex.IsMatch(cleaned, @"[?&]key=", RegexOptions.IgnoreCase))
-        {
-            // $ in the key would otherwise be interpreted as a regex substitution sequence.
-            var safeKey = key.Replace("$", "$$");
-            return Regex.Replace(cleaned, @"([?&]key=)[^&]*", "${1}" + safeKey, RegexOptions.IgnoreCase);
-        }
-        return cleaned + (cleaned.Contains('?') ? "&" : "?") + "key=" + key;
-    }
+    public static string BuildUrl(string endpoint, string apiKey) =>
+        GeminiEndpoint.BuildWebSocketUrl(endpoint, apiKey);
 
     public static string RedactKey(string url) =>
-        Regex.Replace(url, @"([?&]key=)[^&]*", "${1}***", RegexOptions.IgnoreCase);
+        GeminiEndpoint.RedactKey(url);
 
     public void Dispose()
     {

@@ -6,7 +6,9 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Windows.Foundation;
 using Windows.Graphics;
 using WinUIEx;
 
@@ -40,6 +42,9 @@ public sealed partial class OverlayWindow : WindowEx
 
     private readonly UserSettingsRepository _settings;
     private bool _allowClose;
+    private bool _locked;
+    private OverlayUnlockWindow? _unlockWindow;
+    private double _backgroundOpacity = 0.65;
 
     private bool _dragging;
     private bool _resizing;
@@ -63,7 +68,10 @@ public sealed partial class OverlayWindow : WindowEx
     {
         _settings = settings;
         InitializeComponent();
+        AutomationProperties.SetName(LockButton, L.LockOverlay);
+        ToolTipService.SetToolTip(LockButton, L.LockOverlay);
         AutomationProperties.SetName(CloseButton, L.CloseSubtitles);
+        ToolTipService.SetToolTip(CloseButton, L.CloseSubtitles);
 
         SystemBackdrop = new TransparentTintBackdrop();
 
@@ -82,6 +90,18 @@ public sealed partial class OverlayWindow : WindowEx
         ApplyInitialGeometry();
         ApplyAppearance(_settings.Current);
 
+        AppWindow.Changed += (_, e) =>
+        {
+            if (_locked && _unlockWindow != null && (e.DidPositionChange || e.DidSizeChange))
+            {
+                var r = CurrentRect();
+                var sc = GetScale();
+                var wa = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+                var (ax, ay) = ResolveLockButtonCenterPx(r, sc);
+                _unlockWindow.PositionOverAnchor(ax, ay, sc, wa);
+            }
+        };
+
         AppWindow.Closing += (_, e) =>
         {
             // No chrome exists, but block programmatic/system closes unless the session ends it.
@@ -98,6 +118,9 @@ public sealed partial class OverlayWindow : WindowEx
     public void CloseOverlay()
     {
         _controlsTimer?.Stop();
+        CloseUnlockWindow();
+        _locked = false;
+        SetClickThrough(false);
         _allowClose = true;
         Close();
     }
@@ -126,7 +149,9 @@ public sealed partial class OverlayWindow : WindowEx
         SourceText.LineHeight = Math.Ceiling(fontSize * 0.9 * 1.45);
         SourceText.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
 
-        Bg.Opacity = Math.Clamp(settings.BackgroundOpacity, 0, 0.95);
+        _backgroundOpacity = Math.Clamp(settings.BackgroundOpacity, 0, 1.0);
+        Bg.Opacity = _backgroundOpacity;
+        _unlockWindow?.UpdateBackdropAlpha(_backgroundOpacity);
 
         _bilingual = settings.Bilingual;
         ApplyLayoutMode();
@@ -230,13 +255,122 @@ public sealed partial class OverlayWindow : WindowEx
 
     // ---- auto-hiding controls ----
 
-    private void Root_PointerActivity(object sender, PointerRoutedEventArgs e) => RevealControls(ControlsHideDelayMs);
+    private void Root_PointerActivity(object sender, PointerRoutedEventArgs e)
+    {
+        if (_locked) return;
+        RevealControls(ControlsHideDelayMs);
+    }
+
+    private void LockButton_Click(object sender, RoutedEventArgs e) => LockOverlay();
 
     private void CloseButton_Click(object sender, RoutedEventArgs e) => CloseRequested?.Invoke();
+
+    private void LockOverlay()
+    {
+        if (_locked) return;
+        var rect = CurrentRect();
+        var scale = GetScale();
+        var workArea = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        var (anchorX, anchorY) = ResolveLockButtonCenterPx(rect, scale);
+
+        // Create and show the floating unlock button BEFORE enabling WS_EX_TRANSPARENT so a failure
+        // never leaves the main overlay stuck untouchable.
+        OverlayUnlockWindow? unlock = null;
+        try
+        {
+            unlock = new OverlayUnlockWindow(_backgroundOpacity);
+            unlock.UnlockRequested += UnlockOverlay;
+            unlock.ShowAtAnchor(anchorX, anchorY, scale, workArea);
+        }
+        catch
+        {
+            unlock?.CloseUnlockWindow();
+            return;
+        }
+
+        _unlockWindow = unlock;
+        _locked = true;
+        _controlsTimer?.Stop();
+        ShowControlsStoryboard.Stop();
+        HideControlsStoryboard.Stop();
+
+        // Reserve the 22 DIP top strip invisibly so the floating unlock padlock never covers caption text.
+        Grabber.Height = 22;
+        Grabber.IsHitTestVisible = false;
+        GrabberPill.Opacity = 0;
+        LockButton.Opacity = 0;
+        CloseButton.Opacity = 0;
+        ResizeHandle.Visibility = Visibility.Collapsed;
+
+        SetClickThrough(true);
+    }
+
+    private void UnlockOverlay()
+    {
+        if (!_locked) return;
+        _locked = false;
+        SetClickThrough(false);
+        CloseUnlockWindow();
+
+        ResizeHandle.Visibility = Visibility.Visible;
+        _controlsShown = false;
+        RevealControls(ControlsShownOnStartMs);
+    }
+
+    private void CloseUnlockWindow()
+    {
+        var win = _unlockWindow;
+        _unlockWindow = null;
+        if (win != null)
+        {
+            win.UnlockRequested -= UnlockOverlay;
+            win.CloseUnlockWindow();
+        }
+    }
+
+    private (int CenterX, int CenterY) ResolveLockButtonCenterPx(RectInt32 rect, double scale)
+    {
+        try
+        {
+            if (LockButton.ActualWidth > 0 && LockButton.ActualHeight > 0)
+            {
+                var pt = LockButton.TransformToVisual(Root)
+                    .TransformPoint(new Point(LockButton.ActualWidth / 2.0, LockButton.ActualHeight / 2.0));
+                return (
+                    rect.X + (int)Math.Round(pt.X * scale),
+                    rect.Y + (int)Math.Round(pt.Y * scale));
+            }
+        }
+        catch
+        {
+        }
+        // Fallback aligned with XAML geometry: Margin right 12 - 6 = 6, CloseButton 26, spacing 2, LockButton 26 (half 13).
+        var fallbackOffsetFromRight = (6 + 26 + 2 + 13) * scale;
+        var fallbackOffsetFromTop = 11 * scale;
+        return (
+            rect.X + rect.Width - (int)Math.Round(fallbackOffsetFromRight),
+            rect.Y + (int)Math.Round(fallbackOffsetFromTop));
+    }
+
+    private void SetClickThrough(bool enabled)
+    {
+        const int GWL_EXSTYLE = -20;
+        const long WS_EX_TRANSPARENT = 0x00000020;
+
+        var hwnd = this.GetWindowHandle();
+        if (hwnd == IntPtr.Zero) return;
+        var exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE).ToInt64();
+        var next = enabled ? (exStyle | WS_EX_TRANSPARENT) : (exStyle & ~WS_EX_TRANSPARENT);
+        if (next != exStyle)
+        {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new IntPtr(next));
+        }
+    }
 
     /// <summary>Shows the control strip for at least <paramref name="visibleMs"/>.</summary>
     private void RevealControls(long visibleMs)
     {
+        if (_locked) return;
         _hideControlsAt = Math.Max(_hideControlsAt, Environment.TickCount64 + visibleMs);
         if (!_controlsShown)
         {
@@ -258,6 +392,11 @@ public sealed partial class OverlayWindow : WindowEx
     // doesn't reliably get when the mouse leaves quickly or a drag ends outside it.
     private void OnControlsTimerTick()
     {
+        if (_locked)
+        {
+            _controlsTimer?.Stop();
+            return;
+        }
         var now = Environment.TickCount64;
         if (_dragging || _resizing || IsCursorOverWindow())
         {
@@ -284,7 +423,7 @@ public sealed partial class OverlayWindow : WindowEx
 
     private void Grabber_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (!GetCursorPos(out var cursor)) return;
+        if (_locked || !GetCursorPos(out var cursor)) return;
         CachePlacementContext();
         _dragging = Grabber.CapturePointer(e.Pointer);
         _startPointer = new PointInt32(cursor.X, cursor.Y);
@@ -319,7 +458,7 @@ public sealed partial class OverlayWindow : WindowEx
 
     private void ResizeHandle_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (!GetCursorPos(out var cursor)) return;
+        if (_locked || !GetCursorPos(out var cursor)) return;
         CachePlacementContext();
         _resizing = ResizeHandle.CapturePointer(e.Pointer);
         _startPointer = new PointInt32(cursor.X, cursor.Y);

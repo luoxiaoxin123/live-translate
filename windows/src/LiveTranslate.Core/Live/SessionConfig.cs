@@ -13,4 +13,6 @@ public sealed record SessionConfig(
     string ModelId,
     string TargetLanguageCode,
     bool EchoTargetLanguage = true,
-    string? ResumptionHandle = null);
+    string? ResumptionHandle = null,
+    string SystemInstruction = "",
+    string VoiceName = "");

@@ -13,8 +13,8 @@ public sealed record AvailableUpdate(string Version, string Url);
 /// </summary>
 public static class UpdateChecker
 {
-    private const string LatestReleaseApi = "https://api.github.com/repos/luoxiaoxin123/live-translate-windows/releases/latest";
-    public const string ReleasesPage = "https://github.com/luoxiaoxin123/live-translate-windows/releases/latest";
+    private const string LatestReleaseApi = "https://api.github.com/repos/luoxiaoxin123/live-translate/releases/latest";
+    public const string ReleasesPage = "https://github.com/luoxiaoxin123/live-translate/releases/latest";
 
     public static async Task<AvailableUpdate?> CheckAsync(string currentVersion, CancellationToken ct = default)
     {

@@ -28,6 +28,11 @@
                     To="1"
                     Duration="0:0:0.15" />
                 <DoubleAnimation
+                    Storyboard.TargetName="LockButton"
+                    Storyboard.TargetProperty="Opacity"
+                    To="1"
+                    Duration="0:0:0.15" />
+                <DoubleAnimation
                     Storyboard.TargetName="CloseButton"
                     Storyboard.TargetProperty="Opacity"
                     To="1"
@@ -46,6 +51,11 @@
                 </DoubleAnimation>
                 <DoubleAnimation
                     Storyboard.TargetName="GrabberPill"
+                    Storyboard.TargetProperty="Opacity"
+                    To="0"
+                    Duration="0:0:0.14" />
+                <DoubleAnimation
+                    Storyboard.TargetName="LockButton"
                     Storyboard.TargetProperty="Opacity"
                     To="0"
                     Duration="0:0:0.14" />
@@ -86,31 +96,58 @@
                         VerticalAlignment="Center"
                         Background="#73FFFFFF"
                         CornerRadius="2" />
-                    <!-- Ends the caption session; the button handles its own press, so it never starts a drag. -->
-                    <Button
-                        x:Name="CloseButton"
-                        Width="26"
+                    <!-- Right actions: lock (click-through) + close; buttons handle their own press so they never start a drag. -->
+                    <StackPanel
                         Margin="0,0,-6,0"
-                        Padding="0"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Stretch"
-                        BorderThickness="0"
-                        Click="CloseButton_Click"
-                        CornerRadius="4"
-                        IsTabStop="False">
-                        <Button.Resources>
-                            <SolidColorBrush x:Key="ButtonBackground" Color="Transparent" />
-                            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#26FFFFFF" />
-                            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#40FFFFFF" />
-                            <SolidColorBrush x:Key="ButtonForeground" Color="#BEFFFFFF" />
-                            <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="White" />
-                            <SolidColorBrush x:Key="ButtonForegroundPressed" Color="White" />
-                            <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent" />
-                            <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="Transparent" />
-                            <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="Transparent" />
-                        </Button.Resources>
-                        <FontIcon FontSize="10" Glyph="&#xE8BB;" />
-                    </Button>
+                        Orientation="Horizontal"
+                        Spacing="2">
+                        <Button
+                            x:Name="LockButton"
+                            Width="26"
+                            Padding="0"
+                            VerticalAlignment="Stretch"
+                            BorderThickness="0"
+                            Click="LockButton_Click"
+                            CornerRadius="4"
+                            IsTabStop="False">
+                            <Button.Resources>
+                                <SolidColorBrush x:Key="ButtonBackground" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#26FFFFFF" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#40FFFFFF" />
+                                <SolidColorBrush x:Key="ButtonForeground" Color="#BEFFFFFF" />
+                                <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="White" />
+                                <SolidColorBrush x:Key="ButtonForegroundPressed" Color="White" />
+                                <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="Transparent" />
+                            </Button.Resources>
+                            <FontIcon FontSize="11" Glyph="&#xE785;" />
+                        </Button>
+                        <Button
+                            x:Name="CloseButton"
+                            Width="26"
+                            Padding="0"
+                            VerticalAlignment="Stretch"
+                            BorderThickness="0"
+                            Click="CloseButton_Click"
+                            CornerRadius="4"
+                            IsTabStop="False">
+                            <Button.Resources>
+                                <SolidColorBrush x:Key="ButtonBackground" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#26FFFFFF" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#40FFFFFF" />
+                                <SolidColorBrush x:Key="ButtonForeground" Color="#BEFFFFFF" />
+                                <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="White" />
+                                <SolidColorBrush x:Key="ButtonForegroundPressed" Color="White" />
+                                <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="Transparent" />
+                            </Button.Resources>
+                            <FontIcon FontSize="10" Glyph="&#xE8BB;" />
+                        </Button>
+                    </StackPanel>
                 </Grid>
             </Border>
 

@@ -1,6 +1,7 @@
 using LiveTranslate.App.Services;
 using LiveTranslate.App.ViewModels;
 using LiveTranslate.Core.Data;
+using LiveTranslate.Core.Live;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -24,6 +25,7 @@ public partial class App : Application
         services.AddSingleton(DispatcherQueue.GetForCurrentThread());
         services.AddSingleton<UserSettingsRepository>();
         services.AddSingleton<ApiKeyStore>();
+        services.AddSingleton<VoicePreviewPlayer>();
         services.AddSingleton<SubtitleSessionService>();
         services.AddSingleton<SubtitleViewModel>();
         services.AddSingleton<SettingsViewModel>();

@@ -1,0 +1,155 @@
+<ContentDialog
+    x:Class="LiveTranslate.App.Views.PromptGlossaryDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:LiveTranslate.App.Localization"
+    DefaultButton="Primary">
+
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">600</x:Double>
+    </ContentDialog.Resources>
+
+    <ScrollViewer
+        MaxHeight="520"
+        HorizontalScrollBarVisibility="Disabled"
+        VerticalScrollBarVisibility="Auto">
+        <StackPanel Width="520" Spacing="12">
+            <TextBlock
+                FontSize="13"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Text="{x:Bind loc:L.PromptDialogDesc}"
+                TextWrapping="Wrap" />
+
+            <InfoBar
+                x:Name="SessionRunningBar"
+                IsClosable="False"
+                IsOpen="False"
+                Message="{x:Bind loc:L.SetupChangeNextSessionHint}"
+                Severity="Informational"
+                Visibility="Collapsed" />
+
+            <!-- Saved presets strip -->
+            <StackPanel x:Name="PresetsSection" Spacing="6" Visibility="Collapsed">
+                <Grid>
+                    <TextBlock
+                        x:Name="PresetsHeaderText"
+                        FontSize="12"
+                        Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock
+                        HorizontalAlignment="Right"
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                        Text="{x:Bind loc:L.PresetsTapHint}" />
+                </Grid>
+
+                <ScrollViewer
+                    HorizontalScrollBarVisibility="Auto"
+                    HorizontalScrollMode="Auto"
+                    VerticalScrollBarVisibility="Disabled"
+                    VerticalScrollMode="Disabled">
+                    <StackPanel
+                        x:Name="PresetsChipRow"
+                        Orientation="Horizontal"
+                        Spacing="6" />
+                </ScrollViewer>
+
+                <!-- Inline delete confirmation (respects WinUI 3 single-ContentDialog rule) -->
+                <Border
+                    x:Name="DeleteConfirmPanel"
+                    Padding="12,10"
+                    Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Visibility="Collapsed">
+                    <StackPanel Spacing="8">
+                        <TextBlock
+                            x:Name="DeleteConfirmText"
+                            FontSize="12"
+                            TextWrapping="Wrap" />
+                        <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="8">
+                            <Button Click="CancelDeletePreset_Click" Content="{x:Bind loc:L.Cancel}" />
+                            <Button
+                                Click="ConfirmDeletePreset_Click"
+                                Content="{x:Bind loc:L.ActionDelete}"
+                                Style="{StaticResource AccentButtonStyle}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Plain-text prompt / glossary editor -->
+            <StackPanel Spacing="4">
+                <TextBox
+                    x:Name="PromptBox"
+                    Height="160"
+                    AcceptsReturn="True"
+                    MaxLength="2000"
+                    PlaceholderText="{x:Bind loc:L.PromptPlaceholder}"
+                    ScrollViewer.VerticalScrollBarVisibility="Auto"
+                    TextChanged="PromptBox_TextChanged"
+                    TextWrapping="Wrap" />
+                <Grid>
+                    <TextBlock
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                        Text="{x:Bind loc:L.PromptLengthHint}" />
+                    <TextBlock
+                        x:Name="CharCounterText"
+                        HorizontalAlignment="Right"
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                </Grid>
+            </StackPanel>
+
+            <!-- Action bar: Clear + Save as preset -->
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button
+                    x:Name="ClearButton"
+                    Click="ClearButton_Click"
+                    Content="{x:Bind loc:L.ActionClear}" />
+                <Button
+                    x:Name="ToggleSavePresetButton"
+                    Click="ToggleSavePresetButton_Click"
+                    Content="{x:Bind loc:L.PresetSaveBtn}" />
+            </StackPanel>
+
+            <!-- Inline save-as-preset form (respects WinUI 3 single-ContentDialog rule) -->
+            <Border
+                x:Name="SavePresetPanel"
+                Padding="12"
+                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Visibility="Collapsed">
+                <StackPanel Spacing="8">
+                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind loc:L.PresetSaveTitle}" />
+                    <TextBlock
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="{x:Bind loc:L.PresetSaveSummary}"
+                        TextWrapping="Wrap" />
+                    <TextBox
+                        x:Name="PresetNameBox"
+                        MaxLength="40"
+                        PlaceholderText="{x:Bind loc:L.PresetNameHint}"
+                        TextChanged="PresetNameBox_TextChanged" />
+                    <TextBlock
+                        x:Name="PresetHintText"
+                        FontSize="12"
+                        TextWrapping="Wrap"
+                        Visibility="Collapsed" />
+                    <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="8">
+                        <Button Click="CancelSavePreset_Click" Content="{x:Bind loc:L.Cancel}" />
+                        <Button
+                            x:Name="CommitPresetButton"
+                            Click="CommitPresetButton_Click"
+                            Content="{x:Bind loc:L.ActionSave}"
+                            Style="{StaticResource AccentButtonStyle}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

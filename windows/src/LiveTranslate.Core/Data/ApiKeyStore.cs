@@ -72,6 +72,23 @@ public sealed class ApiKeyStore
         }
     }
 
+    /// <summary>Returns stored keys rotated so the active key comes first.</summary>
+    public IReadOnlyList<string> GetKeysFromActive()
+    {
+        lock (_lock)
+        {
+            _cache ??= LoadKeys();
+            if (_cache.Count == 0) return Array.Empty<string>();
+            var start = Math.Clamp(_activeIndex, 0, _cache.Count - 1);
+            var ordered = new List<string>(_cache.Count);
+            for (var i = 0; i < _cache.Count; i++)
+            {
+                ordered.Add(_cache[(start + i) % _cache.Count]);
+            }
+            return ordered;
+        }
+    }
+
     /// <summary>
     /// <paramref name="failed"/> errored or ran out of quota: make the key after it active and
     /// return that, or null when there is no other key to fall back to.

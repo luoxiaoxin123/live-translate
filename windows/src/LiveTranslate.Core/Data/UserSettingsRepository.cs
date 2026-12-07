@@ -49,7 +49,7 @@ public sealed class UserSettingsRepository
         UserSettings updated;
         lock (_lock)
         {
-            updated = mutate(_current);
+            updated = Normalize(mutate(_current), migratedToG4: true);
             if (updated == _current) return updated;
             _current = updated;
             _pendingSave = updated;
@@ -92,14 +92,49 @@ public sealed class UserSettingsRepository
             {
                 var json = File.ReadAllText(_filePath);
                 var loaded = JsonSerializer.Deserialize<UserSettings>(json, JsonOptions);
-                if (loaded != null) return loaded;
+                if (loaded != null)
+                {
+                    var needsMigration = !loaded.ModelMigratedToG4;
+                    var normalized = Normalize(loaded, migratedToG4: loaded.ModelMigratedToG4);
+                    if (needsMigration)
+                    {
+                        Save(normalized);
+                    }
+                    return normalized;
+                }
             }
         }
         catch
         {
             // Corrupt settings file — start over with defaults.
         }
-        return new UserSettings();
+        return new UserSettings { ModelMigratedToG4 = true };
+    }
+
+    private static UserSettings Normalize(UserSettings s, bool migratedToG4)
+    {
+        var endpoint = string.IsNullOrWhiteSpace(s.Endpoint) ? UserSettings.DefaultEndpoint : s.Endpoint.Trim();
+        var modelId = UserSettings.ResolveModelId(s.ModelId, migratedToG4);
+        var instruction = UserSettings.NormalizeSystemInstruction(s.SystemInstruction);
+        var presets = PromptPreset.NormalizeList(s.PromptPresets);
+        var voice = s.VoiceName?.Trim() ?? "";
+        if (UserSettings.IsUnsupportedCustomVoiceId(voice)) voice = "";
+        var opacity = Math.Clamp(s.BackgroundOpacity, 0.0, 1.0);
+        var fontSize = Math.Clamp(s.FontSize, 12.0, 32.0);
+        var volume = Math.Clamp(s.TranslatedVolume, 0.0, 2.0);
+
+        return s with
+        {
+            Endpoint = endpoint,
+            ModelId = modelId,
+            ModelMigratedToG4 = true,
+            SystemInstruction = instruction,
+            PromptPresets = presets,
+            VoiceName = voice,
+            BackgroundOpacity = opacity,
+            FontSize = fontSize,
+            TranslatedVolume = volume,
+        };
     }
 
     private void Save(UserSettings settings)

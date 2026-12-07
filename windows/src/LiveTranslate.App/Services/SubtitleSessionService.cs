@@ -28,6 +28,7 @@ public sealed class SubtitleSessionService
 {
     private readonly UserSettingsRepository _settings;
     private readonly ApiKeyStore _keys;
+    private readonly VoicePreviewPlayer _previewPlayer;
     private readonly DispatcherQueue _dispatcher;
 
     private volatile LiveTranslateClient? _client;
@@ -47,6 +48,8 @@ public sealed class SubtitleSessionService
     // client's receive thread under its own lock (in order with the audio chunks it gates).
     private readonly SameLanguageCaptionMode _sameLanguage = new();
     private volatile string _targetLanguage = Languages.CanonicalOrDefault(null);
+    private string _sessionSystemInstruction = "";
+    private string _sessionVoiceName = "";
 
     public SessionStatus Status { get; private set; } = SessionStatus.Idle;
     public string StatusMessage { get; private set; } = "";
@@ -65,10 +68,15 @@ public sealed class SubtitleSessionService
     /// <summary>Raised on the UI thread when caption previews change (not status/buttons).</summary>
     public event Action? TranscriptChanged;
 
-    public SubtitleSessionService(UserSettingsRepository settings, ApiKeyStore keys, DispatcherQueue dispatcher)
+    public SubtitleSessionService(
+        UserSettingsRepository settings,
+        ApiKeyStore keys,
+        VoicePreviewPlayer previewPlayer,
+        DispatcherQueue dispatcher)
     {
         _settings = settings;
         _keys = keys;
+        _previewPlayer = previewPlayer;
         _dispatcher = dispatcher;
         _settings.SettingsChanged += OnSettingsChanged;
     }
@@ -152,6 +160,10 @@ public sealed class SubtitleSessionService
 
         var settings = _settings.Current;
         _targetLanguage = Languages.CanonicalOrDefault(settings.TargetLanguageCode);
+        _sessionSystemInstruction = UserSettings.NormalizeSystemInstruction(settings.SystemInstruction);
+        var rawVoice = settings.VoiceName?.Trim() ?? "";
+        _sessionVoiceName = UserSettings.IsUnsupportedCustomVoiceId(rawVoice) ? "" : rawVoice;
+        Log($"start target={_targetLanguage} voice={(_sessionVoiceName.Length > 0 ? _sessionVoiceName : "default")} promptChars={_sessionSystemInstruction.Length}");
         SetStatus(SessionStatus.Starting, "");
 
         _player = new TranslatedAudioPlayer();
@@ -172,7 +184,14 @@ public sealed class SubtitleSessionService
     // Echo stays on (the SessionConfig default): without it, speech already in the target language
     // yields no captions at all. Such sessions collapse to one line and mute the echo instead.
     private SessionConfig BuildSessionConfig(UserSettings settings, string apiKey) =>
-        new(settings.Endpoint, apiKey, settings.ModelId, _targetLanguage, ResumptionHandle: _resumptionHandle);
+        new(
+            settings.Endpoint,
+            apiKey,
+            settings.ModelId,
+            _targetLanguage,
+            ResumptionHandle: _resumptionHandle,
+            SystemInstruction: _sessionSystemInstruction,
+            VoiceName: _sessionVoiceName);
 
     private LiveTranslateClient BindClient()
     {
@@ -226,6 +245,7 @@ public sealed class SubtitleSessionService
 
     public async Task ShutdownAsync()
     {
+        _previewPlayer.Dispose();
         await TearDownAsync();
         _settings.Flush();
     }
@@ -264,6 +284,19 @@ public sealed class SubtitleSessionService
         LastOutputFull = string.IsNullOrWhiteSpace(output) && _sameLanguage.Enabled ? LastInputFull : output;
         CanExport = LastInputFull.Length > 0 || LastOutputFull.Length > 0;
         _lastStoppedAt = DateTime.Now;
+
+        if (CanExport)
+        {
+            var inClean = LastInputFull.Trim();
+            var outClean = LastOutputFull.Trim();
+            var showSeparateSource = !_sameLanguage.Enabled
+                && inClean.Length > 0
+                && outClean.Length > 0
+                && !string.Equals(inClean, outClean, StringComparison.Ordinal);
+            InputPreview = showSeparateSource ? SentenceLineBreaker.Format(Tail(LastInputFull, 240)) : "";
+            OutputPreview = SentenceLineBreaker.Format(Tail(outClean.Length > 0 ? LastOutputFull : LastInputFull, 300));
+            TranscriptChanged?.Invoke();
+        }
     }
 
     private void OnClientStateChanged(LiveTranslateClient client, LiveConnectionState state, string? message)
@@ -511,7 +544,7 @@ public sealed class SubtitleSessionService
                 {
                     system = new SystemAudioCapturer
                     {
-                        ShouldMuteOutgoing = () => _player?.IsActivelyPlaying == true,
+                        ShouldMuteOutgoing = () => _player?.IsActivelyPlaying == true || _previewPlayer.IsActivelyPlaying,
                         OnCaptureError = onCaptureError,
                     };
                 }
@@ -661,7 +694,10 @@ public sealed class SubtitleSessionService
         }
         else
         {
-            InputPreview = Tail(source, 300);
+            var inTrim = source.Trim();
+            var outTrim = translation.Trim();
+            var identical = inTrim.Length > 0 && outTrim.Length > 0 && string.Equals(inTrim, outTrim, StringComparison.Ordinal);
+            InputPreview = identical ? "" : Tail(source, 240);
             OutputPreview = Tail(translation, 300);
             _overlay?.SetTexts(source, translation);
         }

@@ -117,9 +117,9 @@
 
                     <Slider
                         Header="{x:Bind loc:L.OpacityLabel}"
-                        Maximum="95"
+                        Maximum="100"
                         Minimum="0"
-                        StepFrequency="5"
+                        StepFrequency="1"
                         Value="{x:Bind Vm.OpacityPercent, Mode=TwoWay}" />
 
                     <ToggleSwitch
@@ -156,6 +156,82 @@
                         Text="{x:Bind loc:L.VolumeBoostHint}"
                         TextWrapping="Wrap"
                         Visibility="{x:Bind Vm.VolumeBoosted, Mode=OneWay}" />
+
+                    <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="{x:Bind loc:L.VoicePresetLabel}" />
+                            <TextBlock
+                                MaxLines="1"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                Text="{x:Bind Vm.SelectedVoiceTitle, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis" />
+                            <TextBlock
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                MaxLines="2"
+                                Text="{x:Bind Vm.SelectedVoiceSummary, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <Button
+                            Grid.Column="1"
+                            Width="34"
+                            Height="34"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            Command="{x:Bind Vm.ToggleSelectedVoicePreviewCommand}"
+                            CornerRadius="17"
+                            ToolTipService.ToolTip="{x:Bind Vm.SelectedVoicePreviewToolTip, Mode=OneWay}"
+                            Visibility="{x:Bind Vm.HasSelectedVoice, Mode=OneWay}">
+                            <Grid>
+                                <ProgressRing
+                                    Width="16"
+                                    Height="16"
+                                    IsActive="{x:Bind Vm.IsSelectedVoiceLoading, Mode=OneWay}"
+                                    Visibility="{x:Bind Vm.IsSelectedVoiceLoading, Mode=OneWay}" />
+                                <FontIcon
+                                    FontSize="12"
+                                    Glyph="&#xE71A;"
+                                    Visibility="{x:Bind Vm.IsSelectedVoicePlaying, Mode=OneWay}" />
+                                <FontIcon
+                                    FontSize="12"
+                                    Glyph="&#xE768;"
+                                    Visibility="{x:Bind Vm.ShowSelectedVoicePlayIcon, Mode=OneWay}" />
+                            </Grid>
+                        </Button>
+
+                        <Button
+                            Grid.Column="2"
+                            VerticalAlignment="Center"
+                            Click="ChooseVoiceButton_Click"
+                            Content="{x:Bind loc:L.VoiceChooseBtn}" />
+                    </Grid>
+
+                    <TextBlock
+                        FontSize="12"
+                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                        Text="{x:Bind Vm.InlinePreviewError, Mode=OneWay}"
+                        TextWrapping="Wrap"
+                        Visibility="{x:Bind Vm.HasInlinePreviewError, Mode=OneWay}" />
+
+                    <TextBlock
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="{x:Bind loc:L.SetupChangeNextSessionHint}"
+                        TextWrapping="Wrap"
+                        Visibility="{x:Bind Vm.IsSessionActive, Mode=OneWay}" />
                 </StackPanel>
             </Border>
 
@@ -171,6 +247,11 @@
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         Text="{x:Bind loc:L.AboutDescription}"
                         TextWrapping="Wrap" />
+                    <HyperlinkButton
+                        Padding="0"
+                        Content="{x:Bind loc:L.GitHubUrl}"
+                        NavigateUri="{x:Bind Vm.GitHubUri}"
+                        ToolTipService.ToolTip="{x:Bind loc:L.GitHubLabel}" />
                 </StackPanel>
             </Border>
         </StackPanel>

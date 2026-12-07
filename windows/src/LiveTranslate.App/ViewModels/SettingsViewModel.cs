@@ -3,8 +3,10 @@ using System.Reflection;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LiveTranslate.App.Localization;
+using LiveTranslate.App.Services;
 using LiveTranslate.Core.Data;
 using LiveTranslate.Core.Live;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Controls;
 
 namespace LiveTranslate.App.ViewModels;
@@ -30,13 +32,79 @@ public sealed partial class ApiKeyEntry : ObservableObject
     private void Remove() => _remove(this);
 }
 
+public sealed partial class VoiceRowItem : ObservableObject
+{
+    public string Id { get; }
+    public string DisplayName { get; }
+    public string Subtitle { get; }
+    public bool HasSubtitle => Subtitle.Length > 0;
+    public bool IsFeatured { get; }
+
+    [ObservableProperty]
+    public partial bool IsSelected { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsCached { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLoading { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsPlaying { get; set; }
+
+    [ObservableProperty]
+    public partial bool ShowPlayIcon { get; set; }
+
+    [ObservableProperty]
+    public partial string PreviewToolTip { get; set; }
+
+    public VoiceRowItem(PrebuiltVoice voice, string subtitle, bool isSelected, bool isCached, VoicePreviewState previewState)
+    {
+        Id = voice.Id;
+        DisplayName = voice.DisplayName;
+        Subtitle = subtitle;
+        IsFeatured = voice.Featured;
+        IsSelected = isSelected;
+        IsCached = isCached;
+        PreviewToolTip = L.VoicePreviewPlay;
+        ApplyPreviewState(previewState);
+    }
+
+    public void ApplyPreviewState(VoicePreviewState state)
+    {
+        var same = state.VoiceId.Equals(Id, StringComparison.OrdinalIgnoreCase);
+        IsLoading = same && state.Status == VoicePreviewStatus.Loading;
+        IsPlaying = same && state.Status == VoicePreviewStatus.Playing;
+        ShowPlayIcon = !IsLoading && !IsPlaying;
+        PreviewToolTip = (IsLoading || IsPlaying) ? L.VoicePreviewStop : L.VoicePreviewPlay;
+    }
+}
+
 public sealed partial class SettingsViewModel : ObservableObject
 {
     private readonly UserSettingsRepository _settings;
     private readonly ApiKeyStore _keys;
+    private readonly SubtitleSessionService _session;
+    private readonly VoicePreviewPlayer _previewPlayer;
+    private readonly DispatcherQueue _dispatcher;
     private readonly bool _initializing;
 
     public ObservableCollection<ApiKeyEntry> ApiKeys { get; } = new();
+
+    public IReadOnlyList<PrebuiltVoice> CatalogVoices { get; private set; } = VoiceCatalogClient.FeaturedVoices;
+    public bool CatalogFromRemote { get; private set; }
+    public bool CatalogLoading { get; private set; }
+    public string CatalogError { get; private set; } = "";
+    public bool IsVoiceDialogOpen { get; set; }
+
+    public VoicePreviewState CurrentPreviewState => _previewPlayer.State;
+    public string TargetLanguageCode => Languages.CanonicalOrDefault(_settings.Current.TargetLanguageCode);
+    public string TargetLanguageDisplayName => Languages.FindTarget(TargetLanguageCode).DisplayName(L.IsChinese);
+    public string CurrentVoiceName => _settings.Current.VoiceName;
+
+    public event Action? VoiceCatalogChanged;
+    public event Action<VoicePreviewState>? VoicePreviewStateChanged;
+    public event Action? VoiceCacheUpdated;
 
     [ObservableProperty]
     public partial string Endpoint { get; set; }
@@ -77,7 +145,38 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool VolumeBoosted { get; set; }
 
+    [ObservableProperty]
+    public partial string SelectedVoiceTitle { get; set; }
+
+    [ObservableProperty]
+    public partial string SelectedVoiceSummary { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasSelectedVoice { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsSelectedVoiceLoading { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsSelectedVoicePlaying { get; set; }
+
+    [ObservableProperty]
+    public partial bool ShowSelectedVoicePlayIcon { get; set; }
+
+    [ObservableProperty]
+    public partial string SelectedVoicePreviewToolTip { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasInlinePreviewError { get; set; }
+
+    [ObservableProperty]
+    public partial string InlinePreviewError { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsSessionActive { get; set; }
+
     public string VersionText { get; } = ReadVersion();
+    public Uri GitHubUri { get; } = new(L.GitHubUrl);
 
     internal static string ReadVersion()
     {
@@ -91,13 +190,27 @@ public sealed partial class SettingsViewModel : ObservableObject
         return assembly.GetName().Version?.ToString(3) ?? "0.1.0";
     }
 
-    public SettingsViewModel(UserSettingsRepository settings, ApiKeyStore keys)
+    public SettingsViewModel(
+        UserSettingsRepository settings,
+        ApiKeyStore keys,
+        SubtitleSessionService session,
+        VoicePreviewPlayer previewPlayer,
+        DispatcherQueue dispatcher)
     {
         _settings = settings;
         _keys = keys;
+        _session = session;
+        _previewPlayer = previewPlayer;
+        _dispatcher = dispatcher;
 
         _initializing = true;
         TestResult = "";
+        SelectedVoiceTitle = "";
+        SelectedVoiceSummary = "";
+        SelectedVoicePreviewToolTip = L.VoicePreviewPlay;
+        ShowSelectedVoicePlayIcon = true;
+        InlinePreviewError = "";
+
         var current = _settings.Current;
         Endpoint = current.Endpoint;
         ModelId = current.ModelId;
@@ -108,6 +221,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         PlayTranslatedAudio = current.PlayTranslatedAudio;
         VolumePercent = Math.Round(current.TranslatedVolume * 100);
         VolumeBoosted = VolumePercent > 100;
+        IsSessionActive = _session.IsActive;
         _initializing = false;
 
         foreach (var key in _keys.GetKeys())
@@ -119,6 +233,14 @@ public sealed partial class SettingsViewModel : ObservableObject
             ApiKeys.Add(new ApiKeyEntry("", RemoveKey));
         }
         UpdateCanAddKey();
+        RefreshVoiceSummary();
+
+        _session.StateChanged += () => IsSessionActive = _session.IsActive;
+        _previewPlayer.StateChanged += state => _dispatcher.TryEnqueue(() =>
+        {
+            RefreshSelectedVoicePreviewIndicators(state);
+            VoicePreviewStateChanged?.Invoke(state);
+        });
     }
 
     // ---- API section ----
@@ -184,6 +306,9 @@ public sealed partial class SettingsViewModel : ObservableObject
             }
 
             var settings = _settings.Current;
+            var safePrompt = UserSettings.NormalizeSystemInstruction(settings.SystemInstruction);
+            var rawVoice = settings.VoiceName?.Trim() ?? "";
+            var safeVoice = UserSettings.IsUnsupportedCustomVoiceId(rawVoice) ? "" : rawVoice;
             var ok = 0;
             for (var i = 0; i < keys.Count; i++)
             {
@@ -197,7 +322,12 @@ public sealed partial class SettingsViewModel : ObservableObject
 
                 using var client = new LiveTranslateClient();
                 var (success, message) = await client.TestConnectionAsync(new SessionConfig(
-                    settings.Endpoint, keys[i], settings.ModelId, Languages.CanonicalOrDefault(settings.TargetLanguageCode)),
+                    settings.Endpoint,
+                    keys[i],
+                    settings.ModelId,
+                    Languages.CanonicalOrDefault(settings.TargetLanguageCode),
+                    SystemInstruction: safePrompt,
+                    VoiceName: safeVoice),
                     cancellationToken: cancellationToken);
                 if (success)
                 {
@@ -262,7 +392,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnOpacityPercentChanged(double value)
     {
         if (_initializing) return;
-        _settings.Update(s => s with { BackgroundOpacity = Math.Clamp(value / 100.0, 0, 0.95) });
+        _settings.Update(s => s with { BackgroundOpacity = Math.Clamp(value / 100.0, 0, 1.0) });
     }
 
     partial void OnBilingualChanged(bool value)
@@ -285,8 +415,11 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     partial void OnPlayTranslatedAudioChanged(bool value)
     {
-        if (_initializing) return;
-        _settings.Update(s => s with { PlayTranslatedAudio = value });
+        if (!_initializing)
+        {
+            _settings.Update(s => s with { PlayTranslatedAudio = value });
+        }
+        RefreshVoiceSummary();
     }
 
     partial void OnVolumePercentChanged(double value)
@@ -294,5 +427,172 @@ public sealed partial class SettingsViewModel : ObservableObject
         VolumeBoosted = value > 100;
         if (_initializing) return;
         _settings.Update(s => s with { TranslatedVolume = Math.Clamp(value / 100.0, 0, 2.0) });
+    }
+
+    public void SelectVoice(string voiceId)
+    {
+        var clean = voiceId.Trim();
+        if (UserSettings.IsUnsupportedCustomVoiceId(clean)) return;
+        _settings.Update(s => s with { VoiceName = clean });
+        _settings.Flush();
+        RefreshVoiceSummary();
+    }
+
+    public async Task LoadVoiceCatalogAsync(bool forceRefresh)
+    {
+        if (CatalogLoading) return;
+        var keys = EffectiveApiKeys();
+        if (keys.Count == 0)
+        {
+            CatalogError = L.VoiceNeedApiKey;
+            VoiceCatalogChanged?.Invoke();
+            return;
+        }
+
+        CatalogLoading = true;
+        CatalogError = "";
+        VoiceCatalogChanged?.Invoke();
+        try
+        {
+            var result = await VoiceCatalogClient.LoadPrebuiltVoicesAsync(
+                EffectiveEndpoint(),
+                keys,
+                forceRefresh: forceRefresh,
+                onKeyFailed: k => _keys.FailoverFrom(k));
+            if (result.Ok)
+            {
+                CatalogVoices = result.Voices;
+                CatalogFromRemote = result.FromRemote;
+                CatalogError = "";
+            }
+            else
+            {
+                CatalogError = string.IsNullOrWhiteSpace(result.ErrorMessage)
+                    ? L.VoiceCatalogErrorGeneric
+                    : result.ErrorMessage;
+            }
+        }
+        finally
+        {
+            CatalogLoading = false;
+            RefreshVoiceSummary();
+            VoiceCatalogChanged?.Invoke();
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleSelectedVoicePreview()
+    {
+        var current = CurrentVoiceName.Trim();
+        if (current.Length > 0) ToggleVoicePreview(current);
+    }
+
+    public void ToggleVoicePreview(string voiceId)
+    {
+        _previewPlayer.TogglePreview(
+            voiceId: voiceId,
+            targetLanguageCode: TargetLanguageCode,
+            wsEndpoint: EffectiveEndpoint(),
+            apiKeys: EffectiveApiKeys(),
+            volume: _settings.Current.TranslatedVolume,
+            emptyKeyMessage: L.VoiceNeedApiKey,
+            unsupportedVoiceMessage: L.VoiceCustomIdUnsupported,
+            onKeyFailed: k => _keys.FailoverFrom(k),
+            onCached: () => _dispatcher.TryEnqueue(() => VoiceCacheUpdated?.Invoke()));
+    }
+
+    public bool IsVoiceCached(string voiceId) =>
+        _previewPlayer.IsCached(voiceId, TargetLanguageCode);
+
+    public void StopVoicePreview() => _previewPlayer.Stop();
+
+    public void ClearVoicePreviewError() => _previewPlayer.ClearError();
+
+    public static string FormatVoiceSubtitle(PrebuiltVoice voice)
+    {
+        var parts = new List<string>(6);
+        if (!string.IsNullOrWhiteSpace(voice.LanguageCode)) parts.Add(voice.LanguageCode);
+        if (!string.IsNullOrWhiteSpace(voice.Accent)) parts.Add(voice.Accent);
+        var gender = voice.Gender switch
+        {
+            "female" => L.VoiceGenderFemale,
+            "male" => L.VoiceGenderMale,
+            "neutral" => L.VoiceGenderNeutral,
+            _ => voice.Gender,
+        };
+        if (!string.IsNullOrWhiteSpace(gender)) parts.Add(gender);
+        var pitch = voice.Pitch switch
+        {
+            "low" => L.VoicePitchLow,
+            "medium" => L.VoicePitchMedium,
+            "high" => L.VoicePitchHigh,
+            _ => voice.Pitch,
+        };
+        if (!string.IsNullOrWhiteSpace(pitch)) parts.Add(pitch);
+        if (!string.IsNullOrWhiteSpace(voice.Persona)) parts.Add(voice.Persona);
+        if (!string.IsNullOrWhiteSpace(voice.Context)) parts.Add(voice.Context);
+        return string.Join(" · ", parts);
+    }
+
+    public void RefreshVoiceSummary()
+    {
+        var current = _settings.Current.VoiceName?.Trim() ?? "";
+        HasSelectedVoice = current.Length > 0;
+        if (!HasSelectedVoice)
+        {
+            SelectedVoiceTitle = L.VoiceDefaultLabel;
+            SelectedVoiceSummary = PlayTranslatedAudio ? L.VoiceDefaultSummary : L.VoicePresetWhenOff;
+        }
+        else
+        {
+            var found = VoiceCatalogClient.FindById(CatalogVoices, current);
+            SelectedVoiceTitle = found?.DisplayName ?? current;
+            if (!PlayTranslatedAudio)
+            {
+                SelectedVoiceSummary = L.VoicePresetWhenOff;
+            }
+            else
+            {
+                var meta = found != null ? FormatVoiceSubtitle(found) : "";
+                SelectedVoiceSummary = meta.Length > 0 ? meta : L.VoicePresetSummary;
+            }
+        }
+        RefreshSelectedVoicePreviewIndicators(_previewPlayer.State);
+    }
+
+    private void RefreshSelectedVoicePreviewIndicators(VoicePreviewState state)
+    {
+        var current = _settings.Current.VoiceName?.Trim() ?? "";
+        var same = current.Length > 0 && state.VoiceId.Equals(current, StringComparison.OrdinalIgnoreCase);
+        IsSelectedVoiceLoading = same && state.Status == VoicePreviewStatus.Loading;
+        IsSelectedVoicePlaying = same && state.Status == VoicePreviewStatus.Playing;
+        ShowSelectedVoicePlayIcon = !IsSelectedVoiceLoading && !IsSelectedVoicePlaying;
+        SelectedVoicePreviewToolTip = (IsSelectedVoiceLoading || IsSelectedVoicePlaying)
+            ? L.VoicePreviewStop
+            : L.VoicePreviewPlay;
+
+        if (!IsVoiceDialogOpen && state.Status == VoicePreviewStatus.Error)
+        {
+            InlinePreviewError = L.VoicePreviewFailed(state.VoiceId, state.Message);
+            HasInlinePreviewError = true;
+        }
+        else
+        {
+            InlinePreviewError = "";
+            HasInlinePreviewError = false;
+        }
+    }
+
+    private string EffectiveEndpoint()
+    {
+        var draft = Endpoint.Trim();
+        return draft.Length > 0 ? draft : _settings.Current.Endpoint;
+    }
+
+    private List<string> EffectiveApiKeys()
+    {
+        var saved = _keys.GetKeysFromActive();
+        var draft = ApiKeys.Select(k => k.Value.Trim()).Where(k => k.Length > 0);
+        return saved.Concat(draft).Distinct(StringComparer.Ordinal).ToList();
     }
 }

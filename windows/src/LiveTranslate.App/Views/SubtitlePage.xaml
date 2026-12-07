@@ -2,7 +2,8 @@
     x:Class="LiveTranslate.App.Views.SubtitlePage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:loc="using:LiveTranslate.App.Localization">
+    xmlns:loc="using:LiveTranslate.App.Localization"
+    xmlns:vm="using:LiveTranslate.App.ViewModels">
 
     <Page.Resources>
         <Style x:Key="Card" TargetType="Border">
@@ -31,12 +32,19 @@
                 Severity="{x:Bind Vm.StatusSeverity, Mode=OneWay}"
                 Title="{x:Bind Vm.StatusText, Mode=OneWay}" />
 
-            <Button
-                x:Name="StartStopButton"
-                AutomationProperties.AutomationId="StartStopButton"
-                Command="{x:Bind Vm.ToggleSessionCommand}"
-                Content="{x:Bind Vm.StartStopText, Mode=OneWay}"
-                Style="{StaticResource AccentButtonStyle}" />
+            <StackPanel Spacing="6">
+                <Button
+                    x:Name="StartStopButton"
+                    AutomationProperties.AutomationId="StartStopButton"
+                    Command="{x:Bind Vm.ToggleSessionCommand}"
+                    Content="{x:Bind Vm.StartStopText, Mode=OneWay}"
+                    Style="{StaticResource AccentButtonStyle}" />
+                <TextBlock
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="{x:Bind loc:L.OverlayControlsHint}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
 
             <Border Style="{StaticResource Card}">
                 <StackPanel Spacing="8">
@@ -57,6 +65,90 @@
                 </StackPanel>
             </Border>
 
+            <!-- Translation context / prompt & presets -->
+            <Border Style="{StaticResource Card}">
+                <StackPanel Spacing="10">
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Spacing="3">
+                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind loc:L.PromptRowTitle}" />
+                            <TextBlock
+                                FontSize="13"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                MaxLines="1"
+                                Text="{x:Bind Vm.PromptSummary, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <Border
+                            Grid.Column="1"
+                            Padding="8,3"
+                            VerticalAlignment="Center"
+                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                            CornerRadius="12"
+                            Visibility="{x:Bind Vm.HasPrompt, Mode=OneWay}">
+                            <TextBlock
+                                MaxWidth="140"
+                                FontSize="12"
+                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                MaxLines="1"
+                                Text="{x:Bind Vm.PromptBadgeText, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis" />
+                        </Border>
+
+                        <Button
+                            Grid.Column="2"
+                            VerticalAlignment="Center"
+                            Click="EditPromptButton_Click"
+                            Content="{x:Bind loc:L.ActionEdit}" />
+                    </Grid>
+
+                    <ScrollViewer
+                        HorizontalScrollBarVisibility="Auto"
+                        HorizontalScrollMode="Auto"
+                        VerticalScrollBarVisibility="Disabled"
+                        VerticalScrollMode="Disabled"
+                        Visibility="{x:Bind Vm.HasPresets, Mode=OneWay}">
+                        <ItemsControl ItemsSource="{x:Bind Vm.QuickPresets}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="6" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:PresetChipItem">
+                                    <ToggleButton
+                                        Padding="10,4"
+                                        Click="PresetChip_Click"
+                                        CornerRadius="14"
+                                        IsChecked="{x:Bind IsSelected, Mode=OneWay}"
+                                        Tag="{x:Bind}">
+                                        <TextBlock
+                                            MaxWidth="180"
+                                            FontSize="12"
+                                            MaxLines="1"
+                                            Text="{x:Bind Name}"
+                                            TextTrimming="CharacterEllipsis" />
+                                    </ToggleButton>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <TextBlock
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="{x:Bind loc:L.SetupChangeNextSessionHint}"
+                        TextWrapping="Wrap"
+                        Visibility="{x:Bind Vm.IsActive, Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+
             <Border Style="{StaticResource Card}">
                 <StackPanel Spacing="8">
                     <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind loc:L.AudioSource}" />
@@ -71,19 +163,33 @@
             <Border Style="{StaticResource Card}" Visibility="{x:Bind Vm.HasPreview, Mode=OneWay}">
                 <StackPanel Spacing="8">
                     <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind loc:L.PreviewTitle}" />
-                    <TextBlock
-                        FontSize="13"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        MaxLines="3"
-                        Text="{x:Bind Vm.InputPreview, Mode=OneWay}"
-                        TextTrimming="CharacterEllipsis"
-                        TextWrapping="Wrap" />
-                    <TextBlock
-                        MaxLines="4"
-                        Style="{StaticResource BodyStrongTextBlockStyle}"
-                        Text="{x:Bind Vm.OutputPreview, Mode=OneWay}"
-                        TextTrimming="CharacterEllipsis"
-                        TextWrapping="Wrap" />
+                    <StackPanel Spacing="2" Visibility="{x:Bind Vm.HasInputPreview, Mode=OneWay}">
+                        <TextBlock
+                            FontSize="11"
+                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                            Text="{x:Bind loc:L.PreviewSource}"
+                            Visibility="{x:Bind Vm.ShowPreviewLabels, Mode=OneWay}" />
+                        <TextBlock
+                            FontSize="13"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            MaxLines="3"
+                            Text="{x:Bind Vm.InputPreview, Mode=OneWay}"
+                            TextTrimming="CharacterEllipsis"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Spacing="2" Visibility="{x:Bind Vm.HasOutputPreview, Mode=OneWay}">
+                        <TextBlock
+                            FontSize="11"
+                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                            Text="{x:Bind loc:L.PreviewTranslation}"
+                            Visibility="{x:Bind Vm.ShowPreviewLabels, Mode=OneWay}" />
+                        <TextBlock
+                            MaxLines="4"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Text="{x:Bind Vm.OutputPreview, Mode=OneWay}"
+                            TextTrimming="CharacterEllipsis"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
 

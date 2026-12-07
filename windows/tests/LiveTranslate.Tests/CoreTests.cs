@@ -842,4 +842,262 @@ public class UpdateCheckerTests
     [InlineData("v0.3.0", "")]
     public void SameOlderOrMalformed_IsNotAnUpdate(string latest, string current) =>
         Assert.False(LiveTranslate.Core.Update.UpdateChecker.IsNewer(latest, current));
+
+    [Fact]
+    public void ReleasesPage_PointsToUnifiedMonorepo()
+    {
+        Assert.Equal(
+            "https://github.com/luoxiaoxin123/live-translate/releases/latest",
+            LiveTranslate.Core.Update.UpdateChecker.ReleasesPage);
+    }
+}
+
+public class Gemini4FeaturesTests
+{
+    [Fact]
+    public void DefaultModel_IsGemini4LiveTranslate()
+    {
+        Assert.Equal("gemini-4-live-translate", UserSettings.DefaultModelId);
+        Assert.Equal("gemini-4-live-translate", new UserSettings().ModelId);
+    }
+
+    [Theory]
+    [InlineData("gemini-3.5-live-translate-preview", false, "gemini-4-live-translate")]
+    [InlineData("models/gemini-3.5-live-translate-preview", false, "gemini-4-live-translate")]
+    [InlineData("gemini-3.5-live-translate-preview", true, "gemini-3.5-live-translate-preview")]
+    [InlineData("custom-proxy-model", false, "custom-proxy-model")]
+    [InlineData("", false, "gemini-4-live-translate")]
+    [InlineData("  ", true, "gemini-4-live-translate")]
+    public void ResolveModelId_MigratesLegacyPreviewOnce(string stored, bool migrated, string expected)
+    {
+        Assert.Equal(expected, UserSettings.ResolveModelId(stored, migrated));
+    }
+
+    [Fact]
+    public void SettingsRepository_MigratesLegacyPreviewOnce_AndAllowsRollback()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "lt-test-" + Guid.NewGuid().ToString("N"), "settings.json");
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, """{"modelId":"gemini-3.5-live-translate-preview","backgroundOpacity":1.0,"voiceName":"voice_abc"}""");
+
+            var migrated = new UserSettingsRepository(path);
+            Assert.Equal("gemini-4-live-translate", migrated.Current.ModelId);
+            Assert.True(migrated.Current.ModelMigratedToG4);
+            Assert.Equal(1.0, migrated.Current.BackgroundOpacity);
+            Assert.Equal("", migrated.Current.VoiceName);
+
+            // Intentional manual rollback after migration must stick across reloads.
+            migrated.Update(s => s with { ModelId = "gemini-3.5-live-translate-preview", VoiceName = "Kore", SystemInstruction = "  Formal tone  " });
+            migrated.Flush();
+
+            var reloaded = new UserSettingsRepository(path);
+            Assert.Equal("gemini-3.5-live-translate-preview", reloaded.Current.ModelId);
+            Assert.Equal("Kore", reloaded.Current.VoiceName);
+            Assert.Equal("Formal tone", reloaded.Current.SystemInstruction);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("voice_123", true)]
+    [InlineData("VOICEKEY_xyz", true)]
+    [InlineData("Kore", false)]
+    [InlineData("", false)]
+    public void UnsupportedCustomVoiceIds_AreRejected(string id, bool expected)
+    {
+        Assert.Equal(expected, UserSettings.IsUnsupportedCustomVoiceId(id));
+    }
+
+    [Fact]
+    public void PromptPreset_UpsertOverwriteLimitAndRemove()
+    {
+        IReadOnlyList<PromptPreset> list = Array.Empty<PromptPreset>();
+        list = PromptPreset.Upsert(list, " Tech   Talk ", "Keep Cloud Run untranslated", () => "id-1")!;
+        Assert.Single(list);
+        Assert.Equal("Tech Talk", list[0].Name);
+
+        // Case-insensitive overwrite keeps the existing id.
+        list = PromptPreset.Upsert(list, "tech talk", "Updated glossary", () => "id-2")!;
+        Assert.Single(list);
+        Assert.Equal("id-1", list[0].Id);
+        Assert.Equal("Updated glossary", list[0].Text);
+        Assert.NotNull(PromptPreset.FindMatching(list, "  Updated glossary "));
+
+        for (var i = 2; i <= PromptPreset.MaxPresets; i++)
+        {
+            list = PromptPreset.Upsert(list, $"Preset {i}", $"Body {i}", () => $"id-{i}")!;
+        }
+        Assert.Equal(PromptPreset.MaxPresets, list.Count);
+        Assert.Null(PromptPreset.Upsert(list, "Overflow", "Too many"));
+        Assert.NotNull(PromptPreset.Upsert(list, "Preset 2", "Overwrite allowed when full"));
+
+        var removed = PromptPreset.Remove(list, "id-1");
+        Assert.Equal(PromptPreset.MaxPresets - 1, removed.Count);
+    }
+
+    [Fact]
+    public void SetupMessage_IncludesOptionalSystemInstructionAndVoiceName()
+    {
+        var minimal = LiveTranslateClient.BuildSetupMessage("gemini-4-live-translate", "zh-Hans", true);
+        using (var doc = JsonDocument.Parse(minimal))
+        {
+            var setup = doc.RootElement.GetProperty("setup");
+            Assert.False(setup.TryGetProperty("systemInstruction", out _));
+            Assert.False(setup.GetProperty("generationConfig").TryGetProperty("speechConfig", out _));
+        }
+
+        var full = LiveTranslateClient.BuildSetupMessage(
+            "gemini-4-live-translate",
+            "zh-Hans",
+            true,
+            systemInstruction: "  Keep Gemini untranslated. ",
+            voiceName: " Kore ");
+        using (var doc = JsonDocument.Parse(full))
+        {
+            var setup = doc.RootElement.GetProperty("setup");
+            Assert.Equal(
+                "Keep Gemini untranslated.",
+                setup.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString());
+            Assert.Equal(
+                "Kore",
+                setup.GetProperty("generationConfig")
+                    .GetProperty("speechConfig")
+                    .GetProperty("voiceConfig")
+                    .GetProperty("prebuiltVoiceConfig")
+                    .GetProperty("voiceName")
+                    .GetString());
+        }
+    }
+
+    [Theory]
+    [InlineData(
+        "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+        "https://generativelanguage.googleapis.com/v1beta/voices")]
+    [InlineData(
+        "wss://proxy.example.com/gemini/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?foo=1",
+        "https://proxy.example.com/gemini/v1beta/voices")]
+    [InlineData("ws://localhost:8080/ws", "http://localhost:8080/v1beta/voices")]
+    public void GeminiEndpoint_DerivesVoicesUrl(string ws, string expected)
+    {
+        Assert.Equal(expected, GeminiEndpoint.BuildVoicesListUrl(ws));
+    }
+
+    [Fact]
+    public void VoiceCatalog_ParsesSnakeAndCamelCase_FiltersCustomAndNonPrebuilt()
+    {
+        const string body = """
+        {
+          "voices": [
+            {"id":"Kore","type":"prebuilt","display_name":"Kore","language_code":"en-US","gender":"FEMALE","pitch":"medium"},
+            {"name":"voices/cmn-cn-aria","type":"prebuilt","displayName":"Aria","languageCode":"cmn-CN","gender":"female","accent":"Beijing"},
+            {"id":"voice_custom1","type":"prebuilt","display_name":"Bad1"},
+            {"id":"voicekey_custom2","type":"prebuilt","display_name":"Bad2"},
+            {"id":"cloned1","type":"cloned","display_name":"Cloned"}
+          ],
+          "next_page_token": "tok-2"
+        }
+        """;
+
+        var page = VoiceCatalogClient.ParseVoicesPage(body);
+        Assert.Equal("tok-2", page.NextPageToken);
+        Assert.Equal(2, page.Voices.Count);
+        Assert.True(page.Voices[0].Featured);
+        Assert.Equal("Firm", page.Voices[0].Persona); // backfilled from studio list
+        Assert.Equal("cmn-cn-aria", page.Voices[1].Id);
+
+        var merged = VoiceCatalogClient.MergeWithFeatured(page.Voices);
+        Assert.Equal(31, merged.Count);
+        Assert.Equal(30, VoiceCatalogClient.FeaturedVoices.Count);
+    }
+
+    [Theory]
+    [InlineData("cmn-CN", "zh-Hans", true)]
+    [InlineData("zh-SG", "zh-Hans", true)]
+    [InlineData("zh-TW", "zh-Hans", false)]
+    [InlineData("yue-HK", "zh-Hant", true)]
+    [InlineData("nb-NO", "no", true)]
+    [InlineData("tl-PH", "fil", true)]
+    [InlineData("iw-IL", "he", true)]
+    [InlineData("en-GB", "en", true)]
+    public void VoiceCatalog_MatchesTargetLanguageFamily(string voiceLang, string target, bool expected)
+    {
+        Assert.Equal(expected, VoiceCatalogClient.MatchesTargetLanguage(voiceLang, target));
+    }
+
+    [Fact]
+    public void PcmWavCodec_RoundTripsMono16Bit()
+    {
+        var pcm = new byte[] { 0x01, 0x02, 0xFF, 0x7F, 0x00, 0x80 };
+        var wav = PcmWavCodec.Encode(pcm, 24_000);
+        Assert.Equal(44 + pcm.Length, wav.Length);
+
+        var decoded = PcmWavCodec.Decode(wav);
+        Assert.NotNull(decoded);
+        Assert.Equal(24_000, decoded!.SampleRate);
+        Assert.Equal(pcm, decoded.Pcm);
+        Assert.Null(PcmWavCodec.Decode(new byte[] { 1, 2, 3 }));
+    }
+
+    [Fact]
+    public void VoicePreviewPlayer_WireMessagesAndSamples()
+    {
+        var setupJson = VoicePreviewPlayer.BuildSetupMessage("Sulafat");
+        using (var doc = JsonDocument.Parse(setupJson))
+        {
+            var setup = doc.RootElement.GetProperty("setup");
+            Assert.Equal("models/gemini-4-live", setup.GetProperty("model").GetString());
+            Assert.Equal(
+                "Sulafat",
+                setup.GetProperty("generationConfig")
+                    .GetProperty("speechConfig")
+                    .GetProperty("voiceConfig")
+                    .GetProperty("prebuiltVoiceConfig")
+                    .GetProperty("voiceName")
+                    .GetString());
+        }
+
+        var sampleZh = VoicePreviewSamples.ForTargetLanguage("zh-Hans");
+        Assert.Equal("zh-hans", sampleZh.LanguageKey);
+        Assert.Contains("试听", sampleZh.UserPrompt);
+
+        var sampleFallback = VoicePreviewSamples.ForTargetLanguage("sw");
+        Assert.Equal("sw", sampleFallback.LanguageKey);
+        Assert.Contains("BCP-47", sampleFallback.UserPrompt);
+    }
+
+    [Fact]
+    public void OverlayLockPolicy_BackdropContrastAndClamping()
+    {
+        Assert.Equal(0.48, LiveTranslate.Core.Overlay.OverlayLockPolicy.ComputeUnlockBackdropAlpha(0.0), precision: 4);
+        Assert.Equal(0.0, LiveTranslate.Core.Overlay.OverlayLockPolicy.ComputeUnlockBackdropAlpha(0.25), precision: 4);
+        Assert.Equal(0.0, LiveTranslate.Core.Overlay.OverlayLockPolicy.ComputeUnlockBackdropAlpha(1.0), precision: 4);
+
+        var (x, y) = LiveTranslate.Core.Overlay.OverlayLockPolicy.CenterWithinWorkArea(
+            anchorCenterX: 5, anchorCenterY: 5, badgeWidthPx: 26, badgeHeightPx: 26,
+            workX: 0, workY: 0, workWidth: 1920, workHeight: 1080);
+        Assert.Equal((0, 0), (x, y));
+    }
+
+    [Fact]
+    public void ApiKeyStore_GetKeysFromActive_RotatesCorrectly()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "lt-test-" + Guid.NewGuid().ToString("N"), "keys.dat");
+        try
+        {
+            var store = new ApiKeyStore(path);
+            store.SaveKeys(["k1", "k2", "k3"]);
+            Assert.Equal(["k1", "k2", "k3"], store.GetKeysFromActive());
+            store.FailoverFrom("k1");
+            Assert.Equal(["k2", "k3", "k1"], store.GetKeysFromActive());
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
 }

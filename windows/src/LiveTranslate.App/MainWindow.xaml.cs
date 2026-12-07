@@ -3,6 +3,7 @@ using LiveTranslate.App.Localization;
 using LiveTranslate.App.Services;
 using LiveTranslate.App.ViewModels;
 using LiveTranslate.App.Views;
+using LiveTranslate.Core.Live;
 using LiveTranslate.Core.Update;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
@@ -84,6 +85,10 @@ public sealed partial class MainWindow : WindowEx
         };
         if (ContentFrame.CurrentSourcePageType != target)
         {
+            if (ContentFrame.CurrentSourcePageType == typeof(SettingsPage))
+            {
+                App.Services.GetRequiredService<VoicePreviewPlayer>().Stop();
+            }
             ContentFrame.Navigate(target);
         }
     }
