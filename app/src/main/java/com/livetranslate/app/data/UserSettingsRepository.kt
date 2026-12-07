@@ -18,7 +18,11 @@ class UserSettingsRepository(private val context: Context) {
     private object Keys {
         val endpoint = stringPreferencesKey("endpoint")
         val modelId = stringPreferencesKey("model_id")
+        val modelMigratedToG4 = booleanPreferencesKey("model_migrated_to_g4")
         val targetLanguage = stringPreferencesKey("target_language")
+        val systemInstruction = stringPreferencesKey("system_instruction")
+        val promptPresets = stringPreferencesKey("prompt_presets")
+        val voiceName = stringPreferencesKey("voice_name")
         val fontSizeSp = floatPreferencesKey("font_size_sp")
         val backgroundAlpha = floatPreferencesKey("background_alpha")
         val bilingual = booleanPreferencesKey("bilingual")
@@ -35,12 +39,33 @@ class UserSettingsRepository(private val context: Context) {
         prefs.toSettings()
     }
 
+    /**
+     * One-time migration from `gemini-3.5-live-translate-preview` to
+     * `gemini-4-live-translate`. Leaves custom model IDs untouched and marks
+     * the migration done so manual edits afterwards stay intact.
+     */
+    suspend fun migrateIfNeeded() {
+        context.dataStore.edit { prefs ->
+            if (prefs[Keys.modelMigratedToG4] == true) return@edit
+            val stored = prefs[Keys.modelId]
+            val resolved = UserSettings.resolveModelId(stored, migratedToG4 = false)
+            if (stored != null && stored.trim() != resolved) {
+                prefs[Keys.modelId] = resolved
+            }
+            prefs[Keys.modelMigratedToG4] = true
+        }
+    }
+
     suspend fun update(transform: (UserSettings) -> UserSettings) {
         context.dataStore.edit { prefs ->
             val next = transform(prefs.toSettings())
             prefs[Keys.endpoint] = next.endpoint
             prefs[Keys.modelId] = next.modelId
+            prefs[Keys.modelMigratedToG4] = true
             prefs[Keys.targetLanguage] = next.targetLanguageCode
+            prefs[Keys.systemInstruction] = UserSettings.normalizeSystemInstruction(next.systemInstruction)
+            prefs[Keys.promptPresets] = PromptPreset.encodeList(next.promptPresets)
+            prefs[Keys.voiceName] = next.voiceName.trim()
             prefs[Keys.fontSizeSp] = next.fontSizeSp
             prefs[Keys.backgroundAlpha] = next.backgroundAlpha
             prefs[Keys.bilingual] = next.bilingual
@@ -66,10 +91,18 @@ class UserSettingsRepository(private val context: Context) {
 
     private fun Preferences.toSettings(): UserSettings = UserSettings(
         endpoint = this[Keys.endpoint] ?: UserSettings.Defaults.ENDPOINT,
-        modelId = this[Keys.modelId] ?: UserSettings.Defaults.MODEL_ID,
+        modelId = UserSettings.resolveModelId(
+            stored = this[Keys.modelId],
+            migratedToG4 = this[Keys.modelMigratedToG4] ?: false,
+        ),
         targetLanguageCode = SupportedLanguages.canonicalOrDefault(
             this[Keys.targetLanguage] ?: UserSettings.Defaults.TARGET_LANGUAGE,
         ),
+        systemInstruction = UserSettings.normalizeSystemInstruction(
+            this[Keys.systemInstruction] ?: UserSettings.Defaults.SYSTEM_INSTRUCTION,
+        ),
+        promptPresets = PromptPreset.decodeList(this[Keys.promptPresets]),
+        voiceName = (this[Keys.voiceName] ?: UserSettings.Defaults.VOICE_NAME).trim(),
         fontSizeSp = this[Keys.fontSizeSp] ?: UserSettings.Defaults.FONT_SIZE_SP,
         backgroundAlpha = this[Keys.backgroundAlpha] ?: UserSettings.Defaults.BACKGROUND_ALPHA,
         bilingual = this[Keys.bilingual] ?: UserSettings.Defaults.BILINGUAL,

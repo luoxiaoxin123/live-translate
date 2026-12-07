@@ -8,7 +8,7 @@
 
 Looking for a Windows desktop version? Check out the [Windows version of Live Translate](https://github.com/luoxiaoxin123/live-translate-windows).
 
-**Android & HarmonyOS 7 (API 26)** app for **real-time subtitles** powered by [Google Gemini Live Translate](https://ai.google.dev/gemini-api/docs/live-api/live-translate) (model `gemini-3.5-live-translate-preview`).
+**Android & HarmonyOS 7 (API 26)** app for **real-time subtitles** powered by [Google Gemini Live Translate](https://ai.google.dev/gemini-api/docs/live-api/live-translate) (Android: `gemini-4-live-translate`; HarmonyOS 7: `gemini-3.5-live-translate-preview`, pending sync).
 
 The app can capture **other apps' playback**, the **microphone**, or both, send audio to the Live Translate API, and show a **draggable semi-transparent floating overlay**. Optional **translated speech** can play in parallel with the original audio. After you stop a session, you can export the source and translation as Markdown.
 
@@ -21,14 +21,14 @@ The **HarmonyOS 7** edition (under `harmony/`) is built natively with **ArkUI**,
 | Area | Description |
 |------|-------------|
 | **Platforms** | **Android 10+** (Jetpack Compose + MIUIX) and **HarmonyOS 7 / API 26** (native ArkUI + `HdsTabs` + `ImmersiveMaterial`, adaptive layout for `phone` / `tablet` / `2in1`) |
-| **Subtitles tab** | Target language (remembered; source is auto-detected), audio source, start / stop, status and preview |
+| **Subtitles tab** | Searchable target language (remembered; source is auto-detected), prompt & glossary with one-tap saved presets *(Android)*, audio source, start / stop, status and preview |
 | **Audio source** | Media / microphone / media+mic (remembered; mic-only skips playback-capture permission) |
 | **Floating overlay** | Over other apps (`WindowManager` on Android; `WindowType.TYPE_FLOAT` + optional HarmonyOS 7 **Immersive Glass** on HarmonyOS); top control strip (move + lock + close) shows for 5s then tucks away — tap the captions to bring it back; lock enables click-through while keeping the closed-lock icon tappable to unlock; corner arc handle resizes the box (font size unchanged) |
 | **Display modes** | Translation only, or bilingual (source + translation with a divider). If the audio is already in the target language, the overlay collapses to a single line |
 | **Auto-scroll** | Separate panes for source / translation; **scrolls one line only when a line wraps** (Android) / smoothly tracks the latest lines (HarmonyOS). Display text is split after sentence-ending punctuation once a line is long enough, so the stream stays readable |
 | **Audio capture** | Android: `MediaProjection` + `AudioPlaybackCapture` / `AudioRecord` → 16 kHz PCM<br>HarmonyOS: `AudioCapturer` (`SOURCE_TYPE_PLAYBACK_CAPTURE` + `requestPlaybackCaptureStart` / `SOURCE_TYPE_MIC`) → 16 kHz PCM |
 | **Live API** | WebSocket + `translationConfig`, aligned with the official Live Translate docs. Sliding-window context compression + session resumption with auto-reconnect, so long sessions survive the server's ~10-minute connection cap |
-| **Translated voice** | Off by default; plays in parallel without pausing the video; volume up to **200%** (digital gain) |
+| **Translated voice** | Off by default; plays in parallel without pausing the video; volume up to **200%** (digital gain). Android supports default instant speaker matching or picking from Google's **2,000+ prebuilt voice library** (`GET /v1beta/voices?type=prebuilt`) with on-demand cached audition via `gemini-4-live` |
 | **Multiple API keys** | Up to 10 keys; one key is used until it fails (e.g. invalid or out of quota), then the next takes over; connection test checks every key |
 | **Export** | After stop, export this session as Markdown (Android: saved to Downloads; HarmonyOS: saved via system `DocumentViewPicker`) |
 | **Settings** | Endpoint / keys / model, connection test, font size, background opacity, HarmonyOS immersive glass toggle, permissions, about & update check |
@@ -48,7 +48,7 @@ The **HarmonyOS 7** edition (under `harmony/`) is built natively with **ArkUI**,
 
 **Android:**
 - JDK **17+** (21 recommended)
-- Android SDK as required by the project (`compileSdk` **37**, etc.)
+- Android SDK as required by the project (`compileSdk` **37.2**, etc.)
 - Android Studio or command-line Gradle
 
 **HarmonyOS:**
@@ -76,7 +76,7 @@ The **HarmonyOS 7** edition (under `harmony/`) is built natively with **ArkUI**,
 3. Defaults usually need no change:
    - **Endpoint:**  
      `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`
-   - **Model:** `gemini-3.5-live-translate-preview`
+   - **Model:** `gemini-4-live-translate` on Android (existing `gemini-3.5-live-translate-preview` installs migrate automatically once); `gemini-3.5-live-translate-preview` on HarmonyOS 7
 4. Tap **Save and test connection** (tests every filled-in key)
 
 ### 3. Start subtitles
@@ -100,6 +100,67 @@ After you stop, if there is content, use **Export this session as Markdown** on 
 - Drag the **corner handle** to resize (font size unchanged)  
 - In Settings: font size, background opacity, bilingual toggle, HarmonyOS 7 **Immersive glass** toggle, reset appearance  
 - Optionally enable **Play translated voice**; volume can go past 100% to sit above the original track  
+- On Android, **Settings → Translated voice → Voice preset** lets you switch from default instant voice matching to any fixed `prebuilt` voice and audition it before starting  
+
+---
+
+## Writing effective translation prompts
+
+> Android supports custom translation prompts (`setup.systemInstruction`) and reusable **prompt presets** right on the **Subtitles** tab.
+
+Gemini Live Translate does **not** expose a dedicated key-value glossary field in `translationConfig`; Google expects terminology, tone, and context guidance to be written in plain text inside `systemInstruction` ([official guide](https://ai.google.dev/gemini-api/docs/live-api/live-translate#system-instructions)).
+
+### What works best
+
+1. **State the setting and audience in one sentence** — e.g. conference keynote, engineering standup, livestream, or casual vlog. This helps disambiguate pronouns and domain jargon.
+2. **Specify tone & register** — formal vs. conversational phrasing, polite pronouns (e.g. `usted/ustedes`, `です/ます`, `您` vs. `你`).
+3. **List key terminology with quotes** — quote the exact source spelling so speech recognition maps it cleanly:
+   - `Translate "deployment pipeline" as "部署流水线".`
+   - `Keep product and brand names untranslated: Cloud Run, Gemini, Kubernetes.`
+4. **Stay concise** — aim for a few short sentences or bullet lines (hard cap: 2,000 characters). `gemini-4-live-translate` has a 16,384-token input window, so lean prompts leave more headroom for audio context.
+
+### What to avoid
+
+- **Conflicting target language instructions** — always match the **Target language** selected in the app.
+- **Output formatting instructions** — avoid asking for Markdown, JSON, timestamps, or speaker brackets (`[Speaker 1]`); Live Translate outputs speech first and formatting rules can hurt translation quality.
+- **Non-translation tasks** — do not ask the model to summarize, answer questions, explain jokes, or censor speech.
+- **Expecting mid-session updates** — the API only accepts `systemInstruction` during initial session `setup`. If you edit or switch presets while captions are running, **stop and restart** to apply the change.
+
+### Example templates
+
+**Tech conference / tutorial**
+```text
+Translating a technical keynote into Simplified Chinese. Use concise, natural phrasing suited for software engineers.
+Glossary:
+- Translate "deployment pipeline" as "部署流水线"
+- Translate "latency" as "延迟"
+- Translate "grounding" as "联网检索增强"
+- Keep untranslated: Cloud Run, Gemini, Vertex AI, Kubernetes, WebSocket
+```
+
+**Team meeting / call**
+```text
+Translating an internal product & engineering meeting into English. Keep a clear, professional, conversational tone and preserve direct address (you/we).
+Glossary:
+- Keep internal names untranslated: Project Aurora, Atlas, XiaoXin
+- Translate "发版" as "release"
+- Translate "埋点" as "telemetry event"
+```
+
+**Gaming / livestream**
+```text
+Translating a live gaming stream into Simplified Chinese. Use casual, lively everyday Chinese matching gamer slang instead of stiff literal wording.
+Glossary:
+- Keep player handles and map names untranslated
+- Translate "aggro" as "仇恨"
+- Translate "nerf" as "削弱"
+```
+
+### Saving & switching presets
+
+1. Tap **Prompt & glossary** on the **Subtitles** tab and write or paste your prompt.
+2. Tap **Save as preset** and give it a short scenario name (up to **20 presets**; saving under an existing name updates it).
+3. Once saved, preset pills appear right below **Prompt & glossary** on the **Subtitles** tab — tap any preset for **one-tap switching** (or tap **Off** to clear).
 
 ---
 

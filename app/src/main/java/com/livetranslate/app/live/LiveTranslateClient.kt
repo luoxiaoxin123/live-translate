@@ -26,6 +26,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import com.livetranslate.app.R
 import com.livetranslate.app.util.AppStrings
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -45,9 +50,17 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ```
  * {
  *   "setup": {
- *     "model": "models/gemini-3.5-live-translate-preview",
+ *     "model": "models/gemini-4-live-translate",
+ *     "systemInstruction": {
+ *       "parts": [{ "text": "..." }]
+ *     },
  *     "generationConfig": {
  *       "responseModalities": ["AUDIO"],
+ *       "speechConfig": {
+ *         "voiceConfig": {
+ *           "prebuiltVoiceConfig": { "voiceName": "Kore" }
+ *         }
+ *       },
  *       "translationConfig": {
  *         "targetLanguageCode": "zh-Hans",
  *         "echoTargetLanguage": true
@@ -134,6 +147,10 @@ class LiveTranslateClient {
         val modelId: String,
         val targetLanguageCode: String,
         val echoTargetLanguage: Boolean = true,
+        /** Optional translation guidance/glossary passed as `setup.systemInstruction`. */
+        val systemInstruction: String = "",
+        /** Optional `prebuilt` voice name passed via `generationConfig.speechConfig`. */
+        val voiceName: String = "",
         /** Server-issued handle; non-null reconnects into the previous session. */
         val resumptionHandle: String? = null,
     )
@@ -178,9 +195,9 @@ class LiveTranslateClient {
             return
         }
 
-        val url = buildUrl(config.endpoint, key)
-        Log.i(TAG, "Connecting (key redacted): ${redactUrl(url)}")
-        emitDebug("连接中… ${redactUrl(url)}")
+        val url = GeminiEndpoint.buildWebSocketUrl(config.endpoint, key)
+        Log.i(TAG, "Connecting (key redacted): ${GeminiEndpoint.redactUrl(url)}")
+        emitDebug("连接中… ${GeminiEndpoint.redactUrl(url)}")
 
         // Do NOT set Content-Type on the WS handshake — some stacks mishandle it.
         val request = Request.Builder().url(url).build()
@@ -196,7 +213,14 @@ class LiveTranslateClient {
                     Log.i(TAG, "WebSocket open code=${response.code}")
                     emitDebug("WebSocket 已打开，发送 setup…")
                     val setup = buildSetupMessage(config)
-                    Log.i(TAG, "setup payload: $setup")
+                    val trimmedInstructionLen = config.systemInstruction.trim().length
+                    val trimmedVoice = config.voiceName.trim().ifEmpty { "(instant-match)" }
+                    Log.i(
+                        TAG,
+                        "sending setup: model=${config.modelId.trim()} target=${config.targetLanguageCode.trim()} " +
+                            "voice=$trimmedVoice instructionChars=$trimmedInstructionLen " +
+                            "resume=${config.resumptionHandle != null}",
+                    )
                     val ok = webSocket.send(setup)
                     if (!ok) {
                         fail(AppStrings.get(R.string.client_error_send_setup))
@@ -527,67 +551,12 @@ class LiveTranslateClient {
         }
     }
 
-    /**
-     * Build setup message matching google-genai mldev converter:
-     * - responseModalities + translationConfig → generationConfig
-     * - input/output transcription → setup top-level
-     * - sessionResumption + contextWindowCompression (per session-management docs):
-     *   sliding-window compression lifts the 15-minute session cap, and the
-     *   resumption handle lets one session survive the ~10-minute connection cap.
-     */
-    private fun buildSetupMessage(config: SessionConfig): String {
-        val model = config.modelId.trim().removePrefix("models/")
-        val target = config.targetLanguageCode.trim().ifBlank { "zh-Hans" }
-
-        val generationConfig = JSONObject()
-            .put("responseModalities", JSONArray().put("AUDIO"))
-            .put(
-                "translationConfig",
-                JSONObject()
-                    .put("targetLanguageCode", target)
-                    .put("echoTargetLanguage", config.echoTargetLanguage),
-            )
-
-        val resumption = config.resumptionHandle?.let { handle ->
-            JSONObject().put("handle", handle)
-        } ?: JSONObject()
-
-        val setup = JSONObject()
-            .put("model", "models/$model")
-            .put("generationConfig", generationConfig)
-            .put("inputAudioTranscription", JSONObject())
-            .put("outputAudioTranscription", JSONObject())
-            .put("sessionResumption", resumption)
-            .put(
-                "contextWindowCompression",
-                JSONObject().put("slidingWindow", JSONObject()),
-            )
-
-        return JSONObject().put("setup", setup).toString()
-    }
-
     /** protobuf JSON duration (e.g. "59.5s", "60s") → milliseconds, null if absent. */
     private fun parseDurationMs(value: String): Long? {
         if (value.isBlank()) return null
         val trimmed = value.trim().trimEnd('s')
         return trimmed.toDoubleOrNull()?.let { (it * 1000).toLong() }
     }
-
-    private fun buildUrl(endpoint: String, apiKey: String): String {
-        var base = endpoint.trim()
-        // Strip trailing spaces / accidental quotes from paste
-        base = base.trim('"', '\'')
-        // If user pasted a full URL that already has key=, leave it (but prefer our key)
-        if (base.contains("key=")) {
-            // Replace existing key
-            return base.replace(Regex("""([?&]key=)[^&]*"""), "$1$apiKey")
-        }
-        val separator = if (base.contains("?")) "&" else "?"
-        return "$base${separator}key=$apiKey"
-    }
-
-    private fun redactUrl(url: String): String =
-        url.replace(Regex("""([?&]key=)[^&]+"""), "$1***")
 
     private fun JSONObject.optStringOrNull(name: String): String? {
         if (!has(name) || isNull(name)) return null
@@ -602,6 +571,62 @@ class LiveTranslateClient {
         private const val BYTES_PER_MS_16K = 32
         private const val MAX_PENDING_AUDIO_MS = 10_000
         private const val REPLAY_FRAME_MS = 1_000
+
+        /**
+         * Build setup message matching the official Gemini 4 Live Translate WebSocket schema:
+         * - responseModalities + optional speechConfig + translationConfig → generationConfig
+         * - optional systemInstruction + input/output transcription → setup top-level
+         * - sessionResumption + contextWindowCompression (per session-management docs):
+         *   sliding-window compression lifts the 15-minute session cap, and the
+         *   resumption handle lets one session survive the ~10-minute connection cap.
+         */
+        fun buildSetupMessage(config: SessionConfig): String {
+            val model = config.modelId.trim().removePrefix("models/")
+            val target = config.targetLanguageCode.trim().ifBlank { "zh-Hans" }
+            val instruction = config.systemInstruction.trim()
+            val voice = config.voiceName.trim()
+            val handle = config.resumptionHandle?.trim()?.takeIf { it.isNotEmpty() }
+
+            val root = buildJsonObject {
+                putJsonObject("setup") {
+                    put("model", "models/$model")
+                    if (instruction.isNotEmpty()) {
+                        putJsonObject("systemInstruction") {
+                            putJsonArray("parts") {
+                                add(buildJsonObject { put("text", instruction) })
+                            }
+                        }
+                    }
+                    putJsonObject("generationConfig") {
+                        putJsonArray("responseModalities") { add("AUDIO") }
+                        if (voice.isNotEmpty()) {
+                            putJsonObject("speechConfig") {
+                                putJsonObject("voiceConfig") {
+                                    putJsonObject("prebuiltVoiceConfig") {
+                                        put("voiceName", voice)
+                                    }
+                                }
+                            }
+                        }
+                        putJsonObject("translationConfig") {
+                            put("targetLanguageCode", target)
+                            put("echoTargetLanguage", config.echoTargetLanguage)
+                        }
+                    }
+                    putJsonObject("inputAudioTranscription") {}
+                    putJsonObject("outputAudioTranscription") {}
+                    putJsonObject("sessionResumption") {
+                        if (handle != null) {
+                            put("handle", handle)
+                        }
+                    }
+                    putJsonObject("contextWindowCompression") {
+                        putJsonObject("slidingWindow") {}
+                    }
+                }
+            }
+            return root.toString()
+        }
 
         private val KEY_ERROR_MARKERS = listOf(
             // Quota / rate limit

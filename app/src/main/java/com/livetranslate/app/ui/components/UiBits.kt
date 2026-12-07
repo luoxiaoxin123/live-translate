@@ -1,16 +1,16 @@
 package com.livetranslate.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -19,64 +19,33 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.livetranslate.app.ui.theme.Booth
+import com.livetranslate.app.ui.theme.StatusColors
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * White rounded group on gray page — same pattern as MIUIX demo Settings:
- * Card defaults to surfaceContainer (white) while Scaffold is surface (#F7F7F7).
+ * Standard grouped MIUIX card with the canonical 12.dp horizontal page inset.
+ * Uses [CardDefaults.defaultColors] (`surfaceContainer`) and squircle corners.
  */
 @Composable
 fun SectionCard(
     modifier: Modifier = Modifier,
+    insideMargin: PaddingValues = CardDefaults.InsideMargin,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Card(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp),
-        colors = CardDefaults.defaultColors(
-            color = MiuixTheme.colorScheme.surfaceContainer,
-            contentColor = MiuixTheme.colorScheme.onSurfaceContainer,
-        ),
+        insideMargin = insideMargin,
+        colors = CardDefaults.defaultColors(),
         cornerRadius = CardDefaults.CornerRadius,
         content = content,
     )
-}
-
-@Composable
-fun SectionLabel(text: String) {
-    // MIUIX SmallTitle style section caption above / inside groups
-    SmallTitle(text = text)
-}
-
-@Composable
-fun PageTitle(title: String, subtitle: String? = null) {
-    Column(
-        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = title,
-            fontSize = 32.sp,
-            fontWeight = FontWeight.Bold,
-            color = MiuixTheme.colorScheme.onBackground,
-        )
-        if (!subtitle.isNullOrBlank()) {
-            Text(
-                text = subtitle,
-                fontSize = 14.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-        }
-    }
 }
 
 @Composable
@@ -85,85 +54,120 @@ fun StatusPill(
     tone: StatusTone,
     modifier: Modifier = Modifier,
 ) {
-    val bg: Color
-    val fg: Color
-    val dot: Color
-    when (tone) {
-        StatusTone.Idle -> {
-            bg = MiuixTheme.colorScheme.secondaryContainer
-            fg = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-            dot = MiuixTheme.colorScheme.onSurfaceVariantActions
-        }
-        StatusTone.Working -> {
-            bg = Booth.AccentSoft
-            fg = Booth.Accent
-            dot = Booth.Accent
-        }
-        StatusTone.Ok -> {
-            bg = Color(0xFFD1FAE5)
-            fg = Booth.Success
-            dot = Booth.Success
-        }
-        StatusTone.Error -> {
-            bg = Color(0xFFFFE4E6)
-            fg = Booth.Danger
-            dot = Booth.Danger
-        }
-        StatusTone.Warn -> {
-            bg = Color(0xFFFEF3C7)
-            fg = Booth.Warning
-            dot = Booth.Warning
-        }
+    val scheme = MiuixTheme.colorScheme
+    val (bg, fg, dot) = when (tone) {
+        StatusTone.Idle -> Triple(
+            scheme.secondaryContainer,
+            scheme.onSecondaryContainer,
+            scheme.onSurfaceVariantActions,
+        )
+        StatusTone.Working -> Triple(
+            scheme.primary.copy(alpha = 0.14f),
+            scheme.primary,
+            scheme.primary,
+        )
+        StatusTone.Ok -> Triple(
+            StatusColors.successContainer(),
+            StatusColors.success(),
+            StatusColors.success(),
+        )
+        StatusTone.Error -> Triple(
+            StatusColors.dangerContainer(),
+            StatusColors.danger(),
+            StatusColors.danger(),
+        )
+        StatusTone.Warn -> Triple(
+            StatusColors.warningContainer(),
+            StatusColors.warning(),
+            StatusColors.warning(),
+        )
     }
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(CircleShape)
             .background(bg)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(8.dp)
+                .size(7.dp)
                 .clip(CircleShape)
                 .background(dot),
         )
-        Box(modifier = Modifier.width(8.dp))
         Text(
             text = label,
             color = fg,
-            fontSize = 13.sp,
+            style = MiuixTheme.textStyles.footnote1,
             fontWeight = FontWeight.Medium,
+            maxLines = 1,
         )
     }
 }
 
 enum class StatusTone { Idle, Working, Ok, Error, Warn }
 
+/**
+ * Compact MIUIX-styled capsule pill for filters and one-tap preset selection.
+ */
 @Composable
-fun SettingSwitchRow(
-    title: String,
-    summary: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+fun ChoicePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
+    val scheme = MiuixTheme.colorScheme
+    val bg = if (selected) scheme.primary else scheme.secondaryContainer
+    val fg = if (selected) scheme.onPrimary else scheme.onSecondaryContainer
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = modifier
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(
+                start = 12.dp,
+                end = if (trailing != null) 6.dp else 12.dp,
+                top = 6.dp,
+                bottom = 6.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, fontWeight = FontWeight.Medium)
-            Box(modifier = Modifier.height(2.dp))
-            Text(
-                text = summary,
-                fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-        }
-        Box(modifier = Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Text(
+            text = label,
+            modifier = Modifier.widthIn(max = 180.dp),
+            style = MiuixTheme.textStyles.footnote1,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        trailing?.invoke()
+    }
+}
+
+@Composable
+fun TinyBadge(
+    text: String,
+    fg: Color,
+    bg: Color,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(bg)
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+    ) {
+        Text(
+            text = text,
+            style = MiuixTheme.textStyles.footnote2,
+            fontWeight = FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+        )
     }
 }

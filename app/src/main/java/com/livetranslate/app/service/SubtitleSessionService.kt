@@ -70,6 +70,13 @@ class SubtitleSessionService : Service() {
     private var resumePending = false
 
     private var currentSettings: UserSettings = UserSettings()
+    /**
+     * Setup-only fields (`systemInstruction` and `voiceName`) are fixed for the
+     * lifetime of a Live Translate session; snapshotting avoids mismatched
+     * setup payloads when rotating a resumed handle after mid-session edits.
+     */
+    private var sessionSystemInstruction: String = ""
+    private var sessionVoiceName: String = ""
     private var audioSourceMode: AudioSourceMode = AudioSourceMode.MEDIA
     private var captureStarted = false
     private var stopping = false
@@ -191,6 +198,15 @@ class SubtitleSessionService : Service() {
     ) {
         currentSettings = app.settingsRepository.settings.first()
         currentCoroutineContext().ensureActive()
+        sessionSystemInstruction = UserSettings.normalizeSystemInstruction(currentSettings.systemInstruction)
+        sessionVoiceName = currentSettings.voiceName.trim().let { voice ->
+            if (UserSettings.isUnsupportedCustomVoiceId(voice)) {
+                Log.w(TAG, "Ignoring unsupported custom voice ID in Live Translate session")
+                ""
+            } else {
+                voice
+            }
+        }
         // audioSourceMode already set from Intent EXTRA in onStartCommand.
 
             if (audioSourceMode.needsMediaProjection) {
@@ -355,6 +371,8 @@ class SubtitleSessionService : Service() {
                 // instead of staying silent so same-language audio still
                 // produces captions (e.g. Chinese video → Chinese subtitles).
                 echoTargetLanguage = true,
+                systemInstruction = sessionSystemInstruction,
+                voiceName = sessionVoiceName,
                 resumptionHandle = handle,
             ),
         )

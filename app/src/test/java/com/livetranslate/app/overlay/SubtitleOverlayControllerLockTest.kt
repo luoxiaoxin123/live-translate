@@ -90,11 +90,11 @@ class SubtitleOverlayControllerLockTest {
             ),
             1e-4f,
         )
-        // High user opacity saturates cleanly at drawable alpha 1.0 (effective = windowAlpha).
+        // High / full (100%) user opacity saturates cleanly at drawable alpha 1.0 (effective = windowAlpha).
         assertEquals(
             1f,
             SubtitleOverlayController.compensatedBackgroundAlpha(
-                userBackgroundAlpha = 0.95f,
+                userBackgroundAlpha = 1f,
                 windowAlpha = 0.8f,
             ),
             1e-6f,
@@ -108,11 +108,19 @@ class SubtitleOverlayControllerLockTest {
             ),
             1e-6f,
         )
-        // Unlocked (windowAlpha == 1) leaves user alpha untouched.
+        // Unlocked (windowAlpha == 1) leaves full 0%..100% user alpha untouched.
         assertEquals(
             0.65f,
             SubtitleOverlayController.compensatedBackgroundAlpha(
                 userBackgroundAlpha = 0.65f,
+                windowAlpha = 1f,
+            ),
+            1e-6f,
+        )
+        assertEquals(
+            1f,
+            SubtitleOverlayController.compensatedBackgroundAlpha(
+                userBackgroundAlpha = 1f,
                 windowAlpha = 1f,
             ),
             1e-6f,

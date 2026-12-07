@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.livetranslate.app.R
 import com.livetranslate.app.data.ApiKeyStore
 import com.livetranslate.app.data.AudioSourceMode
+import com.livetranslate.app.data.PromptPreset
 import com.livetranslate.app.data.SupportedLanguages
 import com.livetranslate.app.data.UserSettings
 import com.livetranslate.app.data.UserSettingsRepository
@@ -43,6 +44,39 @@ class SubtitleViewModel(
 
     suspend fun setAudioSource(mode: AudioSourceMode) {
         settingsRepository.update { it.copy(audioSourceMode = mode) }
+    }
+
+    suspend fun setSystemInstruction(text: String) {
+        val normalized = UserSettings.normalizeSystemInstruction(text)
+        settingsRepository.update { it.copy(systemInstruction = normalized) }
+    }
+
+    suspend fun savePromptPreset(name: String, text: String): Boolean {
+        var saved = false
+        val normalizedText = UserSettings.normalizeSystemInstruction(text)
+        settingsRepository.update { current ->
+            val updated = PromptPreset.upsert(current.promptPresets, name, normalizedText)
+            if (updated == null) {
+                current
+            } else {
+                saved = true
+                current.copy(
+                    systemInstruction = normalizedText,
+                    promptPresets = updated,
+                )
+            }
+        }
+        return saved
+    }
+
+    suspend fun deletePromptPreset(id: String) {
+        settingsRepository.update { current ->
+            current.copy(promptPresets = PromptPreset.remove(current.promptPresets, id))
+        }
+    }
+
+    suspend fun applyPromptPreset(preset: PromptPreset) {
+        setSystemInstruction(preset.text)
     }
 
     fun exportLastSession() {

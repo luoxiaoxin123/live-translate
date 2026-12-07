@@ -686,7 +686,7 @@ class SubtitleOverlayController(
 
         val bg = GradientDrawable().apply {
             cornerRadius = 12 * density
-            setColor(Color.argb((settings.backgroundAlpha * 255).toInt().coerceIn(0, 242), 0, 0, 0))
+            setColor(Color.argb((settings.backgroundAlpha * 255).roundToInt().coerceIn(0, 255), 0, 0, 0))
         }
         root.background = bg
         val padH = (10 * density).roundToInt()
@@ -1318,7 +1318,7 @@ class SubtitleOverlayController(
         private const val LOCK_IDLE_ALPHA = 0.55f
         private const val DEFAULT_MAX_OBSCURING_OPACITY = 0.8f
         private const val MIN_PASSTHROUGH_ALPHA = 0.05f
-        private const val MAX_BACKGROUND_ALPHA = 0.95f
+        private const val MAX_BACKGROUND_ALPHA = 1.0f
         private const val UNLOCK_BACKDROP_THRESHOLD = 0.25f
         private const val UNLOCK_BACKDROP_MAX_ALPHA = 0.38f
 

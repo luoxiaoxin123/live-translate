@@ -8,31 +8,32 @@ import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
 
 /**
- * MIUIX light defaults:
- * - Scaffold page bg: colorScheme.surface = #F7F7F7 (gray)
- * - Card fill: colorScheme.surfaceContainer = White
- * Matches HyperOS/MIUI settings: gray page + white rounded groups.
+ * Semantic status colors that MIUIX's default color scheme does not define as
+ * dedicated roles. Brand/primary/surface/divider colors always come directly
+ * from [MiuixTheme.colorScheme].
  */
-object Booth {
-    val Accent = Color(0xFF3482FF) // MIUIX primary default
-    val AccentSoft = Color(0xFFEAF2FF)
-    val Success = Color(0xFF0F9F6E)
-    val Danger = Color(0xFFE94634)
-    val Warning = Color(0xFFD97706)
+object StatusColors {
+    @Composable
+    fun success(): Color = if (isSystemInDarkTheme()) Color(0xFF34D399) else Color(0xFF0F9F6E)
+
+    @Composable
+    fun successContainer(): Color = success().copy(alpha = if (isSystemInDarkTheme()) 0.20f else 0.14f)
+
+    @Composable
+    fun warning(): Color = if (isSystemInDarkTheme()) Color(0xFFFBBF24) else Color(0xFFD97706)
+
+    @Composable
+    fun warningContainer(): Color = warning().copy(alpha = if (isSystemInDarkTheme()) 0.20f else 0.14f)
+
+    @Composable
+    fun danger(): Color = if (isSystemInDarkTheme()) Color(0xFFF87171) else Color(0xFFE94634)
+
+    @Composable
+    fun dangerContainer(): Color = danger().copy(alpha = if (isSystemInDarkTheme()) 0.20f else 0.12f)
 }
 
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
-    val colors = if (isSystemInDarkTheme()) {
-        darkColorScheme()
-    } else {
-        // Keep MIUIX gray surface + white surfaceContainer; only accent stays brand blue.
-        lightColorScheme(
-            primary = Booth.Accent,
-            onPrimary = Color.White,
-            primaryVariant = Booth.Accent,
-            onTertiaryContainer = Booth.Accent,
-        )
-    }
+    val colors = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
     MiuixTheme(colors = colors, content = content)
 }

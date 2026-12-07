@@ -21,13 +21,10 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,7 +63,10 @@ import top.yukonga.miuix.kmp.basic.NavigationBarDisplayMode
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.icon.symbol.Translate
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.window.WindowDialog
 
 class MainActivity : ComponentActivity() {
@@ -88,12 +88,22 @@ class MainActivity : ComponentActivity() {
                     ),
                 )
                 val settingsVm: SettingsViewModel = viewModel(
-                    factory = SettingsViewModelFactory(app.settingsRepository, app.apiKeyStore),
+                    factory = SettingsViewModelFactory(
+                        application as Application,
+                        app.settingsRepository,
+                        app.apiKeyStore,
+                    ),
                 )
 
                 val session by SessionBus.state.collectAsStateWithLifecycle()
                 val settings by subtitleVm.settings.collectAsStateWithLifecycle()
                 val exportMessage by subtitleVm.exportMessage.collectAsStateWithLifecycle()
+
+                LaunchedEffect(tab) {
+                    if (tab != 1) {
+                        settingsVm.stopVoicePreview()
+                    }
+                }
 
                 var pendingStart by remember { mutableStateOf(false) }
 
@@ -209,31 +219,32 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val subtitleIcon = remember { MiuixIcons.Symbol.Translate.toImageVector() }
+                val settingsIcon = remember { MiuixIcons.Symbol.Settings.toImageVector() }
+
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
-                    containerColor = MiuixTheme.colorScheme.surface,
                     bottomBar = {
                         NavigationBar(mode = NavigationBarDisplayMode.IconAndText) {
                             NavigationBarItem(
                                 selected = tab == 0,
                                 onClick = { tab = 0 },
-                                icon = Icons.Outlined.Subtitles,
+                                icon = subtitleIcon,
                                 label = stringResource(R.string.tab_subtitle),
                             )
                             NavigationBarItem(
                                 selected = tab == 1,
                                 onClick = { tab = 1 },
-                                icon = Icons.Outlined.Settings,
+                                icon = settingsIcon,
                                 label = stringResource(R.string.tab_settings),
                             )
                         }
                     },
                 ) { padding ->
+                    val bottomOnly = PaddingValues(bottom = padding.calculateBottomPadding())
                     AnimatedContent(
                         targetState = tab,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(padding),
+                        modifier = Modifier.fillMaxSize(),
                         transitionSpec = {
                             val forward = targetState > initialState
                             val duration = 260
@@ -250,11 +261,24 @@ class MainActivity : ComponentActivity() {
                         when (page) {
                             0 -> SubtitleScreen(
                                 modifier = Modifier.fillMaxSize(),
+                                bottomBarPadding = bottomOnly,
                                 settings = settings,
                                 session = session,
                                 exportMessage = exportMessage,
                                 onTargetLanguage = { code ->
                                     scope.launch { subtitleVm.setTargetLanguage(code) }
+                                },
+                                onSystemInstruction = { text ->
+                                    scope.launch { subtitleVm.setSystemInstruction(text) }
+                                },
+                                onSavePromptPreset = { name, text ->
+                                    scope.launch { subtitleVm.savePromptPreset(name, text) }
+                                },
+                                onApplyPromptPreset = { preset ->
+                                    scope.launch { subtitleVm.applyPromptPreset(preset) }
+                                },
+                                onDeletePromptPreset = { id ->
+                                    scope.launch { subtitleVm.deletePromptPreset(id) }
                                 },
                                 onAudioSource = { mode ->
                                     scope.launch { subtitleVm.setAudioSource(mode) }
@@ -273,7 +297,10 @@ class MainActivity : ComponentActivity() {
                             )
                             else -> SettingsScreen(
                                 modifier = Modifier.fillMaxSize(),
+                                bottomBarPadding = bottomOnly,
                                 viewModel = settingsVm,
+                                sessionRunning = session.status == SessionBus.Status.Running ||
+                                    session.status == SessionBus.Status.Starting,
                                 onOpenOverlayPermission = {
                                     startActivity(
                                         PermissionUtils.overlaySettingsIntent(this@MainActivity),
